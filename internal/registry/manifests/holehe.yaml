@@ -9,3 +9,5 @@ install:
     package: holehe
     version: "1.61"
     bin: holehe
+    # For SOCKS proxies, such as Tor.
+    with: [socksio]

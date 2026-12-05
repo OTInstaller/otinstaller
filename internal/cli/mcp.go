@@ -38,6 +38,9 @@ Two things are off unless you turn them on:
                     (port scanners, crawlers, brute-forcers)
   --allow-install   let the agent install tools from ot's registry
 
+` + proxyHelp + `
+The agent is told which tools were left out for that reason.
+
 Register it with an MCP client as the command "ot mcp". For Claude Code:
   claude mcp add ot -- ot mcp
 
@@ -46,6 +49,10 @@ they fail, never a target, an argument or any output. "ot telemetry off"
 turns that off; "ot telemetry" shows exactly what is sent.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := a.useProxy(cmd); err != nil {
+				return err
+			}
+			a.proxyNotice()
 			srv := &mcp.Server{
 				Name:    "ot",
 				Version: version,
@@ -70,6 +77,7 @@ turns that off; "ot telemetry" shows exactly what is sent.`,
 	}
 	cmd.Flags().BoolVar(&allowActive, "allow-active", false, "let the agent run tools that send traffic to the target")
 	cmd.Flags().BoolVar(&allowInstall, "allow-install", false, "let the agent install tools from the registry")
+	proxyFlags(cmd)
 	return cmd
 }
 
@@ -208,6 +216,7 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 					timeout = time.Duration(min(in.Timeout, 1800)) * time.Second
 				}
 				rep := scan.Run(ctx, kind, target, ready, runner, timeout, nil)
+				rep.Proxied = a.proxy != nil
 
 				limit := 100
 				if in.Limit > 0 {
@@ -237,6 +246,9 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 				}
 				if len(unusable) > 0 {
 					out["not_usable"] = unusable
+				}
+				if a.proxy != nil {
+					out["proxy"] = a.proxy.String()
 				}
 				return toJSON(out)
 			},
@@ -269,6 +281,10 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 				if t.ActiveScan && !allowActive {
 					return "", fmt.Errorf("%s sends traffic to its target, and this server was started without --allow-active. "+
 						"Ask the user to confirm they are authorised to scan the target and to restart `ot mcp` with that flag", t.Name)
+				}
+				if why := a.proxyBlock(t.Name); why != "" {
+					return "", fmt.Errorf("%s was not started. The user started this server with a proxy, and %s would not go through it: %s. "+
+						"Do not look for another way to run it; tell the user, who can restart `ot mcp` without the proxy", t.Name, t.Name, why)
 				}
 				runner, err := a.scanRunner([]*scan.Adapter{{Tool: t.Name}})
 				if err != nil {

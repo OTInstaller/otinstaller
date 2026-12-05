@@ -201,7 +201,9 @@ type htmlSection struct {
 type htmlScan struct {
 	ID, Kind, Target, When string
 	// Parent is the scan that led to this target, if one did.
-	Parent    string
+	Parent string
+	// Proxied is true if the scan's tools ran through a proxy.
+	Proxied   bool
 	Tools     []scan.ToolResult
 	ToolsLine string
 	Total     int
@@ -220,6 +222,7 @@ func HTML(w io.Writer, title string, reports []*scan.Report) error {
 			ID: fmt.Sprintf("scan-%d", i+1), Kind: r.Kind, Target: r.Target, When: r.StartedAt.UTC().Format(timeLayout),
 			Tools: r.Tools, ToolsLine: toolSummary(r.Tools), Total: len(r.Findings),
 		}
+		hs.Proxied = r.Proxied
 		if r.Parent != nil {
 			hs.Parent = r.Parent.Kind + " " + r.Parent.Target
 		}
@@ -321,6 +324,9 @@ func Markdown(w io.Writer, title string, reports []*scan.Report) error {
 		fmt.Fprintf(bw, "## %s: %s (%d)\n\nScanned %s.", r.Kind, mdText(r.Target), len(r.Findings), r.StartedAt.UTC().Format(timeLayout))
 		if r.Parent != nil {
 			fmt.Fprintf(bw, " Found by the scan of %s.", mdText(r.Parent.Kind+" "+r.Parent.Target))
+		}
+		if r.Proxied {
+			fmt.Fprint(bw, " Run through a proxy.")
 		}
 		fmt.Fprint(bw, "\n\n")
 		for _, t := range r.Tools {
@@ -452,7 +458,7 @@ a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:under
 {{end}}
 {{range .Scans}}
 <h2 id="{{.ID}}">{{.Kind}}: {{.Target}} <span class="count">({{.Total}})</span></h2>
-<p class="muted">Scanned {{.When}}{{if .Parent}}. Found by the scan of {{.Parent}}{{end}}</p>
+<p class="muted">Scanned {{.When}}{{if .Parent}}. Found by the scan of {{.Parent}}{{end}}{{if .Proxied}}. Run through a proxy{{end}}</p>
 <ul class="tools">
 {{range .Tools}}<li><strong>{{.Tool}}</strong> <span class="{{.Status}}">{{.Status}}</span> · {{.Findings}} found · {{seconds .DurationMS}}{{if .Note}} · {{.Note}}{{end}}{{if .Error}} · {{.Error}}{{end}}</li>
 {{end}}</ul>

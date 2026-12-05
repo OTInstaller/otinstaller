@@ -100,6 +100,23 @@ A scan adapter is Go code in [`internal/scan/adapters.go`](internal/scan/adapter
 - A tool whose manifest says `active_scan: true` may be a default only for the `url` kind. For any other kind, give it a second entry without `Default`, as httpx and tlsx have; a test enforces this.
 - Use the existing finding types where they fit. `fact` is a named detail (`Name` is the field, `Value` its value); two tools that report the same field and value are merged, so keep to the field names already in use, such as `WAF` and `CDN`.
 
+## Let a tool run through a proxy
+
+With `--proxy` or `--tor`, `ot` starts a tool only if it has a rule in [`internal/proxy/proxy.go`](internal/proxy/proxy.go). A rule says how the tool takes a proxy: an option, the usual environment variables, or both; which kinds of proxy it works with; and any arguments that switch off a part of it that would connect directly. A tool that cannot be proxied gets a rule that says why.
+
+Do not write a rule from the tool's documentation. Check it, with the version the registry pins:
+
+```console
+$ go run ./tools/proxycheck             # prints every request it is asked for, and passes it on
+$ go run ./tools/proxycheck -refuse     # prints every request, and refuses it
+```
+
+1. With the first, run the tool through `http://127.0.0.1:18080` and through `socks5h://127.0.0.1:18081`. It must work, and its requests must be printed.
+2. With the second, run it the same way. It must find nothing. A tool that still gets results has gone around the proxy, in whole or for one of its sources.
+3. If the tool takes the proxy both as an option and from the environment, try both together. Some tools then ask the proxy for the proxy, and their rule leaves `Env` out.
+
+Say in the pull request what each run printed.
+
 ## Code changes
 
 Run `gofmt`, `go vet ./...` and `go test ./...` before opening a pull request. Dependencies are kept to a minimum on purpose; please discuss a new one in an issue first.

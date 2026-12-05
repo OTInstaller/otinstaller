@@ -50,7 +50,7 @@ go build -o bin/ot ./cmd/ot      # bin/ot.exe on Windows
 | `ot search <words>` | Find tools by name, category, target kind or description. |
 | `ot info <tool>` | Show a tool's details and how it would be installed here. |
 | `ot install [tool]...` | Install tools. With no names it opens a picker. `--all` installs everything for this platform. |
-| `ot run <tool> [args]` | Run a tool. Everything after the name goes to the tool; `ot` exits with its exit code. |
+| `ot run <tool> [args]` | Run a tool. Everything after the name goes to the tool; `ot` exits with its exit code. `--proxy` and `--tor` go before the name. |
 | `ot scan [kind] <target>...` | Run every tool for a username, email address, domain, phone number, IP address or URL and merge the results. |
 | `ot case ...` | List, show, compare, export and remove saved scans. |
 | `ot keys ...` | Store API keys and pass each one only to the tools that use it. |
@@ -107,7 +107,7 @@ $ subfinder -d example.com -silent | ot scan --file - --tools dnsx --json
 $ ot scan example.com --pivot --case acme
 ```
 
-Useful flags: `--tools a,b` picks the tools, `--timeout 10m` sets the per-tool limit, `--limit 0` prints every row, `--install` installs missing tools without asking.
+Useful flags: `--tools a,b` picks the tools, `--timeout 10m` sets the per-tool limit, `--limit 0` prints every row, `--install` installs missing tools without asking, `--tor` or `--proxy` sends the tools [through a proxy](#through-a-proxy-or-tor).
 
 If a tool fails, times out or changes its output format, the scan says so for that tool and still reports what the others found.
 
@@ -135,6 +135,44 @@ $ ot scan domain acme.example --case acme && ot case diff acme --exit-code   # s
 
 A finding counts as gone only if a tool that had reported it ran to the end in the newer scan. If that tool failed or was left out, the finding is listed as not compared.
 
+## Through a proxy or Tor
+
+`--proxy` sends the tools' traffic through a proxy, and `--tor` through the Tor running on your machine: the Tor service on port 9050, or Tor Browser on 9150. `ot scan`, `ot run` and `ot mcp` take both.
+
+```console
+$ ot scan johndoe --tor
+$ ot scan example.com --proxy socks5h://127.0.0.1:9050
+$ ot run --proxy http://127.0.0.1:8080 sherlock johndoe    # ot's options go before the tool's name
+$ export OT_PROXY=tor                                       # for every run; --proxy= turns it off for one
+```
+
+Tools do not agree on how they take a proxy, and some ignore one. So with a proxy `ot` starts a tool only if that tool has been checked to send its traffic through it:
+
+- If the proxy does not answer, nothing starts.
+- A scan leaves out the tools that would connect directly and says why for each. `ot run` refuses such a tool.
+- Proxy settings from your own shell are replaced for the tool, and `NO_PROXY` is removed.
+
+| Target | Through Tor or a SOCKS5 proxy | Through an HTTP proxy |
+|---|---|---|
+| username | sherlock, maigret | sherlock, maigret |
+| email | holehe | holehe |
+| domain | subfinder, dnsx, httpx, tlsx | subfinder, httpx |
+| ip | dnsx, ipinfo, httpx, tlsx | ipinfo, httpx |
+| url | httpx, tlsx, wafw00f | httpx, wafw00f |
+| phone | none | none |
+
+The table includes the tools a scan uses only with `--tools`. Each of these was run against a proxy that logs its requests and against one that refuses them. Every other tool in the registry is unchecked, and `ot` will not start it through a proxy.
+
+What a proxy does not cover:
+
+- **Name lookups.** With `socks5h://`, which `--tor` uses, a tool hands the name to the proxy where it can. With `socks5://` or an HTTP proxy, some tools look the name up through your own resolver first. tlsx always does.
+- **subfinder's crt.sh source**, which connects outside the proxy. It is switched off for the run.
+- **Tools installed with Docker.** They are left out.
+- **A refused request.** A tool that the proxy turns away often reports nothing found, not an error.
+- **A proxy's password.** It reaches the tool on its command line or in its environment, where other programs on the machine can read it.
+
+A copy of holehe installed by an earlier `ot` lacks the package it needs for SOCKS; `ot install holehe --force` adds it. A scan saved to a case records that it ran through a proxy, since it may hold less than a direct one.
+
 ## API keys
 
 Some tools unlock more sources when given an API key in an environment variable.
@@ -159,6 +197,8 @@ It offers `list_tools`, `scan` and `run_tool`. Two things are off unless you sta
 
 - `--allow-active` lets the agent run tools that send traffic to the target, such as port scanners and crawlers. Without it `scan` also leaves httpx, tlsx and wafw00f out, so it cannot scan a URL, and its result names what was left out.
 - `--allow-install` adds an `install_tool` tool.
+
+`--proxy` and `--tor` send everything the agent runs [through a proxy](#through-a-proxy-or-tor). The agent cannot turn that off: `scan` leaves out the tools that would connect directly and names them in its result, and `run_tool` refuses them.
 
 `run_tool` gives the agent each tool's full command line, including options that write files, so treat it like handing the agent a terminal restricted to those tools.
 
