@@ -93,14 +93,6 @@ func detailText(f scan.Finding) string {
 	return strings.Join(parts, "; ")
 }
 
-var typeTitles = map[string]string{
-	scan.Account: "Accounts", scan.Registration: "Registered on", scan.Subdomain: "Subdomains",
-	scan.EmailAddr: "Email addresses", scan.IP: "IP addresses", scan.Lookalike: "Registered look-alike domains",
-	scan.PhoneInfo: "Number details", scan.SearchLink: "Prepared web searches",
-}
-
-var typeOrder = []string{scan.Account, scan.Registration, scan.Subdomain, scan.EmailAddr, scan.IP, scan.Lookalike, scan.PhoneInfo, scan.SearchLink}
-
 type htmlRow struct {
 	Name, Value, Link, Sources, Details string
 }
@@ -130,12 +122,12 @@ func HTML(w io.Writer, title string, reports []*scan.Report) error {
 		for _, f := range r.Findings {
 			byType[f.Type] = append(byType[f.Type], f)
 		}
-		for _, typ := range typeOrder {
+		for _, typ := range scan.Types {
 			list := byType[typ]
 			if len(list) == 0 {
 				continue
 			}
-			sec := htmlSection{Title: typeTitles[typ]}
+			sec := htmlSection{Title: scan.Title(typ)}
 			for _, f := range list {
 				row := htmlRow{Name: f.Name, Value: f.Value, Sources: strings.Join(f.Sources, ", "), Details: detailText(f)}
 				if strings.HasPrefix(f.Value, "https://") || strings.HasPrefix(f.Value, "http://") {

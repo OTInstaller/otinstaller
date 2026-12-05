@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
+	"net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -16,26 +18,68 @@ import (
 
 // Target kinds.
 const (
-	Username = "username"
-	Email    = "email"
-	Domain   = "domain"
-	Phone    = "phone"
+	Username  = "username"
+	Email     = "email"
+	Domain    = "domain"
+	Phone     = "phone"
+	IPAddress = "ip"
+	URL       = "url"
 )
 
 // Kinds lists the target kinds in display order.
-var Kinds = []string{Username, Email, Domain, Phone}
+var Kinds = []string{Username, Email, Domain, Phone, IPAddress, URL}
+
+var nouns = map[string]string{
+	Username: "a username", Email: "an email address", Domain: "a domain", Phone: "a phone number",
+	IPAddress: "an IP address", URL: "a URL",
+}
+
+// Noun names a kind in a sentence: "an IP address" for "ip".
+func Noun(kind string) string {
+	if n, ok := nouns[kind]; ok {
+		return n
+	}
+	return "a " + kind
+}
+
+// IsKind reports whether s names a target kind.
+func IsKind(s string) bool { return contains(Kinds, s) }
 
 // Finding types.
 const (
 	Account      = "account"      // a profile URL for a username
 	Registration = "registration" // a site an email address is registered on
-	Subdomain    = "subdomain"
-	EmailAddr    = "email"
-	IP           = "ip"
-	Lookalike    = "lookalike" // a registered look-alike domain
-	PhoneInfo    = "phone_info"
-	SearchLink   = "search_link" // a prepared search-engine query
+	// Fact is one named detail about the target: the country of an IP
+	// address, a page's title, a domain's DMARC policy.
+	Fact       = "fact"
+	Technology = "technology" // software a site runs
+	DNSRecord  = "dns_record" // Name is the record type
+	Hostname   = "hostname"   // a host name tied to the target that is not its subdomain
+	Subdomain  = "subdomain"
+	EmailAddr  = "email"
+	IP         = "ip"
+	Lookalike  = "lookalike" // a registered look-alike domain
+	PhoneInfo  = "phone_info"
+	SearchLink = "search_link" // a prepared search-engine query
 )
+
+// Types lists the finding types in the order reports show them.
+var Types = []string{Account, Registration, Fact, Technology, DNSRecord, Hostname, Subdomain, EmailAddr, IP, Lookalike, PhoneInfo, SearchLink}
+
+var typeTitles = map[string]string{
+	Account: "Accounts", Registration: "Registered on", Fact: "Details", Technology: "Technologies",
+	DNSRecord: "DNS records", Hostname: "Host names", Subdomain: "Subdomains", EmailAddr: "Email addresses",
+	IP: "IP addresses", Lookalike: "Registered look-alike domains", PhoneInfo: "Number details",
+	SearchLink: "Prepared web searches",
+}
+
+// Title is the heading a finding type is listed under.
+func Title(typ string) string {
+	if t, ok := typeTitles[typ]; ok {
+		return t
+	}
+	return typ
+}
 
 // Finding is one fact a tool reported, in a shape shared by every tool.
 type Finding struct {
@@ -78,8 +122,9 @@ type Report struct {
 	Findings  []Finding    `json:"findings"`
 }
 
-// Runner executes an installed tool in dir and returns what it printed.
-type Runner func(ctx context.Context, tool string, args []string, dir string) (stdout, stderr []byte, err error)
+// Runner executes an installed tool in dir, feeding it stdin if there is
+// any, and returns what it printed.
+type Runner func(ctx context.Context, tool string, args []string, dir string, stdin []byte) (stdout, stderr []byte, err error)
 
 var (
 	usernameRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$`)
@@ -116,11 +161,111 @@ func Normalize(kind, target string) (string, error) {
 		if !phoneRE.MatchString(target) {
 			return "", fmt.Errorf("%q is not a phone number ot can scan: include the country code, such as +14155550100", target)
 		}
+	case IPAddress:
+		addr, err := netip.ParseAddr(strings.Trim(target, "[]"))
+		if err != nil || addr.Zone() != "" {
+			return "", fmt.Errorf("%q is not an IP address", target)
+		}
+		target = addr.Unmap().String()
+	case URL:
+		u, err := parseURL(target)
+		if err != nil {
+			return "", err
+		}
+		target = u.String()
 	default:
 		return "", fmt.Errorf("unknown target kind %q (use %s)", kind, strings.Join(Kinds, ", "))
 	}
 	return target, nil
 }
+
+// parseURL reads an http or https URL. A bare host such as example.com/path
+// is taken to be https.
+func parseURL(target string) (*url.URL, error) {
+	bad := func() (*url.URL, error) {
+		return nil, fmt.Errorf("%q is not a URL ot can scan: use a web address, such as https://example.com/page", target)
+	}
+	if strings.ContainsAny(target, " \t\r\n\"'<>\\^`{|}") {
+		return bad()
+	}
+	if !strings.Contains(target, "://") {
+		target = "https://" + target
+	}
+	u, err := url.Parse(target)
+	if err != nil || u.User != nil || u.Opaque != "" {
+		return bad()
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return bad()
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if _, err := netip.ParseAddr(host); err != nil && !domainRE.MatchString(host) {
+		return bad()
+	}
+	if port := u.Port(); port != "" {
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		host += ":" + port
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	u.Host = host
+	u.Fragment, u.RawFragment = "", ""
+	return u, nil
+}
+
+// Detect works out what kind of target a string is from its form. Some
+// strings fit two kinds: john.doe is a domain name and could be a username.
+// Detect then picks the first and returns the other as also.
+func Detect(target string) (kind, also string, err error) {
+	t := strings.TrimSpace(target)
+	lower := strings.ToLower(strings.TrimSuffix(t, "."))
+	switch {
+	case t == "":
+		return "", "", errors.New("the target is empty")
+	case strings.Contains(t, "://"):
+		return URL, "", nil
+	case emailRE.MatchString(t):
+		return Email, "", nil
+	case strings.HasPrefix(t, "+"):
+		return Phone, "", nil
+	case strings.HasPrefix(t, "@"):
+		return Username, "", nil
+	}
+	if _, err := netip.ParseAddr(strings.Trim(t, "[]")); err == nil {
+		return IPAddress, "", nil
+	}
+	if domainRE.MatchString(lower) {
+		// first.last is a domain by its form and a common shape of
+		// username. Say so, unless the ending is plainly a domain's.
+		if usernameRE.MatchString(t) && strings.Count(lower, ".") == 1 && !knownTLD(lower[strings.LastIndex(lower, ".")+1:]) {
+			return Domain, Username, nil
+		}
+		return Domain, "", nil
+	}
+	if host, _, ok := strings.Cut(lower, "/"); ok && domainRE.MatchString(host) {
+		return URL, "", nil
+	}
+	if usernameRE.MatchString(t) {
+		return Username, "", nil
+	}
+	return "", "", fmt.Errorf("cannot tell what %q is; name the kind, as in `ot scan username %s` (kinds: %s)", target, target, strings.Join(Kinds, ", "))
+}
+
+// commonTLDs are endings nobody would take for the second half of a
+// username. The list only decides whether Detect mentions the other
+// reading, so it does not need to be complete.
+var commonTLDs = map[string]bool{
+	"com": true, "org": true, "net": true, "edu": true, "gov": true, "mil": true, "int": true, "info": true, "biz": true,
+	"dev": true, "app": true, "xyz": true, "online": true, "site": true, "tech": true, "cloud": true, "shop": true,
+	"store": true, "blog": true, "page": true, "example": true, "test": true, "invalid": true, "onion": true,
+}
+
+// knownTLD reports whether a domain's last label is a familiar ending:
+// one from the list, or two letters, as every country's is.
+func knownTLD(label string) bool { return len(label) == 2 || commonTLDs[label] }
 
 // Run executes every adapter's tool at once and merges the findings.
 // onDone, if set, is called as each tool finishes.
@@ -168,7 +313,11 @@ func runOne(ctx context.Context, kind, target string, ad *Adapter, run Runner, t
 
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	stdout, stderr, runErr := run(tctx, ad.Tool, ad.Args(kind, target, dir), dir)
+	var stdin []byte
+	if ad.Stdin != nil {
+		stdin = []byte(ad.Stdin(kind, target))
+	}
+	stdout, stderr, runErr := run(tctx, ad.Tool, ad.Args(kind, target, dir), dir, stdin)
 
 	// Parse whatever was produced, even after a timeout or a failure: a
 	// tool that was cut short may still have reported something.
@@ -217,10 +366,14 @@ func lastLine(out []byte) string {
 	return ""
 }
 
-// typeOrder is the order finding types are listed in.
-var typeOrder = map[string]int{
-	Account: 0, Registration: 1, Subdomain: 2, EmailAddr: 3, IP: 4, Lookalike: 5, PhoneInfo: 6, SearchLink: 7,
-}
+// typeOrder is the position of each finding type in Types.
+var typeOrder = func() map[string]int {
+	m := map[string]int{}
+	for i, t := range Types {
+		m[t] = i
+	}
+	return m
+}()
 
 // Merge combines findings that describe the same thing, so that an account
 // two tools both found is listed once with both named as sources.
@@ -274,7 +427,7 @@ func Merge(in []Finding) []Finding {
 		if len(a.Sources) != len(b.Sources) && (a.Type == Account || a.Type == Registration) {
 			return len(a.Sources) > len(b.Sources)
 		}
-		if a.Type == PhoneInfo || a.Type == SearchLink {
+		if a.Type == PhoneInfo || a.Type == SearchLink || a.Type == Fact {
 			return false // keep the tool's own order
 		}
 		an, bn := strings.ToLower(a.Name+a.Value), strings.ToLower(b.Name+b.Value)
@@ -296,6 +449,10 @@ func key(f Finding) string {
 		return f.Type + "|" + f.Details["scanner"] + "|" + f.Name + "|" + f.Value
 	case SearchLink:
 		return f.Type + "|" + f.Value
+	case Fact, DNSRecord:
+		// Two tools naming the same value for a field agree; different
+		// values for it stay apart, so a disagreement is visible.
+		return f.Type + "|" + strings.ToLower(f.Name) + "|" + strings.ToLower(f.Value)
 	}
 	return f.Type + "|" + strings.ToLower(f.Value)
 }

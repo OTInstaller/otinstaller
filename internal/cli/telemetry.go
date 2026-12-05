@@ -88,17 +88,22 @@ func (a *app) observeMCP(c *telemetry.Client) func(mcp.Event) {
 				r.IsError, r.ErrorType = true, telemetry.ErrorType(e.Err)
 			}
 			var args struct {
-				Kind string `json:"kind"`
-				Tool string `json:"tool"`
+				Kind   string `json:"kind"`
+				Target string `json:"target"`
+				Tool   string `json:"tool"`
 			}
 			json.Unmarshal(e.Args, &args)
 			switch e.Tool {
 			case "scan":
-				kind := strings.ToLower(args.Kind)
-				for _, k := range scan.Kinds {
-					if k == kind {
-						r.ScanKind = k
-					}
+				kind := strings.ToLower(strings.TrimSpace(args.Kind))
+				// With no kind given the scan read it from the target's
+				// form. The same reading is repeated here; only the kind
+				// goes into the report, never the target.
+				if kind == "" {
+					kind, _, _ = scan.Detect(args.Target)
+				}
+				if scan.IsKind(kind) {
+					r.ScanKind = kind
 				}
 			case "run_tool", "install_tool":
 				// Only a name the registry knows: a mistyped one could be anything.

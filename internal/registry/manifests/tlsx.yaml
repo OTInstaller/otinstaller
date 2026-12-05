@@ -3,7 +3,7 @@ description: "Collect TLS certificate details, names and misconfigurations from 
 homepage: https://github.com/projectdiscovery/tlsx
 license: MIT
 categories: [tls, certificates, recon]
-inputs: [domain, ip]
+inputs: [domain, ip, url]
 active_scan: true
 version_args: ["-version"]
 install:

@@ -164,9 +164,11 @@ func view(t *registry.Tool, all []*registry.Tool) tool {
 		}
 		v.Methods = append(v.Methods, out)
 	}
+	// A tool has one adapter entry per set of kinds it treats alike.
 	for _, ad := range scan.Adapters {
 		if ad.Tool == t.Name {
-			v.ScanKinds, v.ScanDefault = ad.Kinds, ad.Default
+			v.ScanKinds = append(v.ScanKinds, ad.Kinds...)
+			v.ScanDefault = v.ScanDefault || ad.Default
 		}
 	}
 	// Related: the tools sharing the most categories.

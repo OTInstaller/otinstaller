@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -25,6 +27,9 @@ type Adapter struct {
 	// directory, which does not work through a Docker install.
 	NeedsDir bool
 	Args     func(kind, target, dir string) []string
+	// Stdin, if set, is the text fed to the tool's standard input, for a
+	// tool that reads its targets there.
+	Stdin func(kind, target string) string
 	// Parse returns the findings and an optional note about the run's
 	// quality (rate limits, sites that could not be checked).
 	Parse func(kind, target, dir string, stdout []byte) (findings []Finding, note string, err error)
@@ -36,7 +41,8 @@ func (a *Adapter) Supports(kind string) bool { return contains(a.Kinds, kind) }
 // harvesterSources are theHarvester sources that work without an API key.
 const harvesterSources = "crtsh,hackertarget,rapiddns,otx,certspotter,urlscan,duckduckgo,subdomaincenter"
 
-// Adapters lists every tool `ot scan` can drive.
+// Adapters lists every tool `ot scan` can drive. A tool that is a default
+// for one kind of target and opt-in for another has an entry for each.
 var Adapters = []*Adapter{
 	{
 		Tool: "sherlock", Kinds: []string{Username}, Default: true, NeedsDir: true,
@@ -134,6 +140,72 @@ var Adapters = []*Adapter{
 			return parsePhoneinfoga(stdout)
 		},
 	},
+	{
+		// dnsx reads its targets from standard input: its -d flag is for
+		// brute-forcing names under a domain.
+		Tool: "dnsx", Kinds: []string{Domain, IPAddress}, Default: true,
+		Args: func(kind, _, _ string) []string {
+			if kind == IPAddress {
+				return []string{"-ptr", "-resp", "-json", "-silent"}
+			}
+			return []string{"-a", "-aaaa", "-cname", "-mx", "-ns", "-txt", "-resp", "-json", "-silent"}
+		},
+		Stdin: func(_, target string) string { return target + "\n" },
+		Parse: func(kind, _, _ string, stdout []byte) ([]Finding, string, error) {
+			return parseDnsx(kind, stdout)
+		},
+	},
+	{
+		Tool: "checkdmarc", Kinds: []string{Domain}, Default: true,
+		Args: func(_, target, _ string) []string { return []string{target} },
+		Parse: func(_, _, _ string, stdout []byte) ([]Finding, string, error) {
+			return parseCheckdmarc(stdout)
+		},
+	},
+	{
+		Tool: "ipinfo", Kinds: []string{IPAddress}, Default: true,
+		Args: func(_, target, _ string) []string { return []string{target, "--json"} },
+		Parse: func(_, _, _ string, stdout []byte) ([]Finding, string, error) {
+			return parseIPinfo(stdout)
+		},
+	},
+	{
+		Tool: "cdncheck", Kinds: []string{IPAddress}, Default: true,
+		Args: func(_, target, _ string) []string { return []string{"-i", target, "-resp", "-jsonl", "-silent"} },
+		Parse: func(_, _, _ string, stdout []byte) ([]Finding, string, error) {
+			return parseCdncheck(stdout)
+		},
+	},
+	// httpx and tlsx connect to the target, so they run by default only
+	// for a URL, where connecting is the point of the scan.
+	{Tool: "httpx", Kinds: []string{URL}, Default: true, Args: httpxArgs, Parse: parseHttpx},
+	{Tool: "httpx", Kinds: []string{Domain, IPAddress}, Args: httpxArgs, Parse: parseHttpx},
+	{Tool: "tlsx", Kinds: []string{URL}, Default: true, Args: tlsxArgs, Parse: parseTlsx},
+	{Tool: "tlsx", Kinds: []string{Domain, IPAddress}, Args: tlsxArgs, Parse: parseTlsx},
+	{
+		// wafw00f provokes the firewall with requests that look like
+		// attacks, so it is never a default.
+		Tool: "wafw00f", Kinds: []string{URL},
+		Args: func(_, target, _ string) []string { return []string{target, "-f", "json", "-o", "-"} },
+		Parse: func(_, _, _ string, stdout []byte) ([]Finding, string, error) {
+			return parseWafw00f(stdout)
+		},
+	},
+}
+
+// Tools returns the names of the tools that can scan a kind, split into
+// the ones that run by default and the ones that have to be asked for.
+func Tools(kind string) (defaults, optional []string) {
+	for _, a := range Adapters {
+		switch {
+		case !a.Supports(kind):
+		case a.Default:
+			defaults = append(defaults, a.Tool)
+		default:
+			optional = append(optional, a.Tool)
+		}
+	}
+	return defaults, optional
 }
 
 // For returns the adapters for a target kind: the default set, or the
@@ -168,7 +240,7 @@ func For(kind string, tools []string) ([]*Adapter, error) {
 			}
 		}
 		if found == nil {
-			return nil, fmt.Errorf("%s cannot scan a %s; tools that can: %s", name, kind, strings.Join(capable, ", "))
+			return nil, fmt.Errorf("%s cannot scan %s; tools that can: %s", name, Noun(kind), strings.Join(capable, ", "))
 		}
 		out = append(out, found)
 	}
@@ -492,6 +564,461 @@ func parsePhoneinfoga(stdout []byte) ([]Finding, string, error) {
 	}
 	if !sawResults {
 		return nil, "", errors.New("no \"Results for\" section in the output")
+	}
+	return out, "", nil
+}
+
+// jsonLines decodes output holding one JSON object per line, keeping the
+// objects valid accepts. Output with lines but no such object is a change
+// of format, not an empty result.
+func jsonLines[T any](out []byte, valid func(*T) bool) ([]T, error) {
+	var recs []T
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	bad := 0
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var rec T
+		if json.Unmarshal(line, &rec) != nil || !valid(&rec) {
+			bad++
+			continue
+		}
+		recs = append(recs, rec)
+	}
+	if len(recs) == 0 && bad > 0 {
+		return nil, errors.New("the output was not JSON lines; the tool's output format may have changed")
+	}
+	return recs, nil
+}
+
+func fact(name, value string) Finding { return Finding{Type: Fact, Name: name, Value: value} }
+
+// hostName tidies a host name out of a DNS answer or a certificate.
+func hostName(s string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), "."))
+}
+
+func parseDnsx(kind string, stdout []byte) ([]Finding, string, error) {
+	type rec struct {
+		Host  string   `json:"host"`
+		A     []string `json:"a"`
+		AAAA  []string `json:"aaaa"`
+		CNAME []string `json:"cname"`
+		MX    []string `json:"mx"`
+		NS    []string `json:"ns"`
+		TXT   []string `json:"txt"`
+		PTR   []string `json:"ptr"`
+	}
+	recs, err := jsonLines(stdout, func(r *rec) bool { return r.Host != "" })
+	if err != nil {
+		return nil, "", err
+	}
+	var out []Finding
+	for _, r := range recs {
+		if kind == IPAddress {
+			for _, h := range r.PTR {
+				if h = hostName(h); h != "" {
+					out = append(out, Finding{Type: Hostname, Value: h, Details: map[string]string{"from": "reverse DNS"}})
+				}
+			}
+			continue
+		}
+		for _, set := range []struct {
+			typ    string
+			values []string
+			isHost bool
+		}{{"A", r.A, false}, {"AAAA", r.AAAA, false}, {"CNAME", r.CNAME, true}, {"MX", r.MX, true}, {"NS", r.NS, true}, {"TXT", r.TXT, false}} {
+			for _, v := range set.values {
+				if set.isHost {
+					v = hostName(v)
+				}
+				// A null MX record ("0 .") comes through as an empty name.
+				if v = strings.TrimSpace(v); v != "" {
+					out = append(out, Finding{Type: DNSRecord, Name: set.typ, Value: v})
+				}
+			}
+		}
+	}
+	return out, "", nil
+}
+
+func parseCheckdmarc(stdout []byte) ([]Finding, string, error) {
+	type policy struct {
+		Record   *string  `json:"record"`
+		Valid    bool     `json:"valid"`
+		Error    string   `json:"error"`
+		Warnings []string `json:"warnings"`
+	}
+	var doc struct {
+		Domain string `json:"domain"`
+		DNSSEC bool   `json:"dnssec"`
+		SOA    struct {
+			Error string `json:"error"`
+		} `json:"soa"`
+		NS struct {
+			Hostnames []string `json:"hostnames"`
+		} `json:"ns"`
+		MX struct {
+			Hosts []struct {
+				Preference int      `json:"preference"`
+				Hostname   string   `json:"hostname"`
+				Addresses  []string `json:"addresses"`
+			} `json:"hosts"`
+			Warnings []string `json:"warnings"`
+		} `json:"mx"`
+		SPF   policy `json:"spf"`
+		DMARC struct {
+			policy
+			Tags struct {
+				P struct {
+					Value string `json:"value"`
+				} `json:"p"`
+			} `json:"tags"`
+		} `json:"dmarc"`
+		MTASTS struct {
+			Valid bool `json:"valid"`
+		} `json:"mta_sts"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(stdout), &doc); err != nil {
+		return nil, "", err
+	}
+	if doc.Domain == "" {
+		return nil, "", errors.New("the report names no domain; the tool's output format may have changed")
+	}
+	if strings.Contains(doc.SOA.Error, "does not exist") {
+		return nil, doc.SOA.Error, nil
+	}
+	// A record that is missing matters as much as one that is there: a
+	// domain with no SPF or DMARC can be spoofed.
+	describe := func(name string, p policy) Finding {
+		f := fact(name, "none")
+		if p.Record != nil && *p.Record != "" {
+			f.Value = *p.Record
+		}
+		f.Details = map[string]string{}
+		if p.Record != nil && !p.Valid && p.Error != "" {
+			f.Details["problem"] = p.Error
+		}
+		if len(p.Warnings) > 0 {
+			f.Details["warnings"] = strings.Join(p.Warnings, " ")
+		}
+		return f
+	}
+	out := []Finding{describe("SPF", doc.SPF), describe("DMARC", doc.DMARC.policy)}
+	if p := doc.DMARC.Tags.P.Value; p != "" {
+		out = append(out, fact("DMARC policy", p))
+	}
+	dnssec := "not enabled"
+	if doc.DNSSEC {
+		dnssec = "enabled"
+	}
+	out = append(out, fact("DNSSEC", dnssec))
+	if doc.MTASTS.Valid {
+		out = append(out, fact("MTA-STS", "enabled"))
+	}
+	for _, h := range doc.MX.Hosts {
+		if name := hostName(h.Hostname); name != "" {
+			f := Finding{Type: DNSRecord, Name: "MX", Value: name, Details: map[string]string{"preference": strconv.Itoa(h.Preference)}}
+			if ip := joinNonEmpty(h.Addresses); ip != "" {
+				f.Details["ip"] = ip
+			}
+			out = append(out, f)
+		}
+	}
+	for _, h := range doc.NS.Hostnames {
+		if name := hostName(h); name != "" {
+			out = append(out, Finding{Type: DNSRecord, Name: "NS", Value: name})
+		}
+	}
+	return out, strings.Join(doc.MX.Warnings, " "), nil
+}
+
+func parseIPinfo(stdout []byte) ([]Finding, string, error) {
+	var doc struct {
+		IP          string `json:"ip"`
+		Hostname    string `json:"hostname"`
+		Bogon       bool   `json:"bogon"`
+		Anycast     bool   `json:"anycast"`
+		City        string `json:"city"`
+		Region      string `json:"region"`
+		Country     string `json:"country"`
+		CountryName string `json:"country_name"`
+		Loc         string `json:"loc"`
+		Org         string `json:"org"`
+		Timezone    string `json:"timezone"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(stdout), &doc); err != nil {
+		return nil, "", err
+	}
+	if doc.IP == "" {
+		return nil, "", errors.New("the report names no IP address; the tool's output format may have changed")
+	}
+	if doc.Bogon {
+		return []Finding{fact("Address type", "bogon: a private or reserved address, not routed on the internet")}, "", nil
+	}
+	var out []Finding
+	country := doc.CountryName
+	if country == "" {
+		country = doc.Country
+	}
+	if place := joinNonEmpty([]string{doc.City, doc.Region, country}); place != "" {
+		out = append(out, fact("Location", place))
+	}
+	for _, kv := range [][2]string{{"Coordinates", doc.Loc}, {"Network", doc.Org}, {"Timezone", doc.Timezone}} {
+		if kv[1] != "" {
+			out = append(out, fact(kv[0], kv[1]))
+		}
+	}
+	if doc.Anycast {
+		out = append(out, fact("Anycast", "yes: served from many places, so the location is one of them"))
+	}
+	if h := hostName(doc.Hostname); h != "" {
+		out = append(out, Finding{Type: Hostname, Value: h, Details: map[string]string{"from": "reverse DNS"}})
+	}
+	return out, "", nil
+}
+
+// edgeLabels name what stands in front of a host, keyed by the type the
+// ProjectDiscovery tools report.
+var edgeLabels = map[string]string{"cdn": "CDN", "waf": "WAF", "cloud": "Cloud provider"}
+
+func parseCdncheck(stdout []byte) ([]Finding, string, error) {
+	type rec struct {
+		Input     string `json:"input"`
+		CDN       bool   `json:"cdn"`
+		CDNName   string `json:"cdn_name"`
+		WAF       bool   `json:"waf"`
+		WAFName   string `json:"waf_name"`
+		Cloud     bool   `json:"cloud"`
+		CloudName string `json:"cloud_name"`
+	}
+	recs, err := jsonLines(stdout, func(r *rec) bool { return r.Input != "" })
+	if err != nil {
+		return nil, "", err
+	}
+	var out []Finding
+	for _, r := range recs {
+		for _, hit := range []struct {
+			is   bool
+			typ  string
+			name string
+		}{{r.CDN, "cdn", r.CDNName}, {r.WAF, "waf", r.WAFName}, {r.Cloud, "cloud", r.CloudName}} {
+			if hit.is && hit.name != "" {
+				out = append(out, fact(edgeLabels[hit.typ], hit.name))
+			}
+		}
+	}
+	if len(out) == 0 {
+		// cdncheck prints nothing for an address outside its lists.
+		return nil, "not in a known CDN, cloud or firewall range", nil
+	}
+	return out, "", nil
+}
+
+func httpxArgs(_, target, _ string) []string {
+	return []string{"-u", target, "-json", "-silent", "-probe", "-follow-redirects",
+		"-title", "-status-code", "-web-server", "-tech-detect", "-ip", "-cdn"}
+}
+
+func parseHttpx(_, target, _ string, stdout []byte) ([]Finding, string, error) {
+	type rec struct {
+		URL       string   `json:"url"`
+		Input     string   `json:"input"`
+		FinalURL  string   `json:"final_url"`
+		Title     string   `json:"title"`
+		Webserver string   `json:"webserver"`
+		Status    int      `json:"status_code"`
+		Tech      []string `json:"tech"`
+		A         []string `json:"a"`
+		AAAA      []string `json:"aaaa"`
+		CDNName   string   `json:"cdn_name"`
+		CDNType   string   `json:"cdn_type"`
+		Failed    bool     `json:"failed"`
+		Error     string   `json:"error"`
+	}
+	recs, err := jsonLines(stdout, func(r *rec) bool { return r.Input != "" || r.URL != "" })
+	if err != nil {
+		return nil, "", err
+	}
+	var out []Finding
+	note := ""
+	for _, r := range recs {
+		if r.Failed {
+			note = "no response"
+			// The reason arrives as cause="...".
+			if _, cause, ok := strings.Cut(r.Error, `cause="`); ok {
+				note += ": " + strings.TrimSuffix(cause, `"`)
+			} else if r.Error != "" {
+				note += ": " + r.Error
+			}
+			continue
+		}
+		if r.URL != "" && strings.TrimSuffix(r.URL, "/") != strings.TrimSuffix(target, "/") {
+			out = append(out, fact("Answers at", r.URL))
+		}
+		if r.FinalURL != "" && r.FinalURL != r.URL {
+			out = append(out, fact("Redirects to", r.FinalURL))
+		}
+		if r.Status != 0 {
+			out = append(out, fact("HTTP status", strconv.Itoa(r.Status)))
+		}
+		if t := strings.Join(strings.Fields(r.Title), " "); t != "" {
+			out = append(out, fact("Page title", t))
+		}
+		if r.Webserver != "" {
+			out = append(out, fact("Web server", r.Webserver))
+		}
+		if label := edgeLabels[r.CDNType]; label != "" && r.CDNName != "" {
+			out = append(out, fact(label, r.CDNName))
+		}
+		for _, t := range r.Tech {
+			// A detected version follows the name: "PHP:8.2".
+			name, version, _ := strings.Cut(t, ":")
+			if name = strings.TrimSpace(name); name == "" {
+				continue
+			}
+			f := Finding{Type: Technology, Value: name}
+			if version != "" {
+				f.Details = map[string]string{"version": version}
+			}
+			out = append(out, f)
+		}
+		for _, ip := range append(append([]string{}, r.A...), r.AAAA...) {
+			if ip != "" && ip != target {
+				out = append(out, Finding{Type: IP, Value: ip})
+			}
+		}
+	}
+	return out, note, nil
+}
+
+// targetHost is the host name a scan is about, or "" for an IP address.
+func targetHost(kind, target string) string {
+	switch kind {
+	case Domain:
+		return target
+	case URL:
+		if u, err := url.Parse(target); err == nil {
+			return strings.ToLower(u.Hostname())
+		}
+	}
+	return ""
+}
+
+func tlsxArgs(kind, target, _ string) []string {
+	if kind == URL {
+		// tlsx wants the host, with the port if the URL names one.
+		if u, err := url.Parse(target); err == nil && u.Host != "" {
+			target = u.Host
+		}
+	}
+	return []string{"-u", target, "-json", "-silent"}
+}
+
+var tlsVersions = map[string]string{"tls10": "TLS 1.0", "tls11": "TLS 1.1", "tls12": "TLS 1.2", "tls13": "TLS 1.3", "ssl30": "SSL 3.0"}
+
+func parseTlsx(kind, target, _ string, stdout []byte) ([]Finding, string, error) {
+	type rec struct {
+		Host       string   `json:"host"`
+		Version    string   `json:"tls_version"`
+		NotAfter   string   `json:"not_after"`
+		SubjectCN  string   `json:"subject_cn"`
+		SubjectAN  []string `json:"subject_an"`
+		IssuerCN   string   `json:"issuer_cn"`
+		IssuerOrg  []string `json:"issuer_org"`
+		Expired    bool     `json:"expired"`
+		SelfSigned bool     `json:"self_signed"`
+		Mismatched bool     `json:"mismatched"`
+		Revoked    bool     `json:"revoked"`
+		Untrusted  bool     `json:"untrusted"`
+	}
+	recs, err := jsonLines(stdout, func(r *rec) bool { return r.Host != "" })
+	if err != nil {
+		return nil, "", err
+	}
+	if len(recs) == 0 {
+		// tlsx prints nothing when the handshake fails.
+		return nil, "no TLS service answered", nil
+	}
+	host := targetHost(kind, target)
+	var out []Finding
+	seen := map[string]bool{}
+	for _, r := range recs {
+		if r.SubjectCN != "" {
+			out = append(out, fact("Certificate subject", r.SubjectCN))
+		}
+		if issuer := joinNonEmpty(append([]string{r.IssuerCN}, r.IssuerOrg...)); issuer != "" {
+			out = append(out, fact("Certificate issuer", issuer))
+		}
+		if day, _, _ := strings.Cut(r.NotAfter, "T"); day != "" {
+			out = append(out, fact("Certificate valid until", day))
+		}
+		if r.Version != "" {
+			v := tlsVersions[r.Version]
+			if v == "" {
+				v = r.Version
+			}
+			out = append(out, fact("TLS version", v))
+		}
+		for _, p := range []struct {
+			is   bool
+			what string
+		}{
+			{r.Expired, "expired"}, {r.SelfSigned, "self-signed"}, {r.Revoked, "revoked"}, {r.Untrusted, "not from a trusted authority"},
+			// A certificate is rarely issued for a bare IP address, so a
+			// mismatch says nothing there.
+			{r.Mismatched && kind != IPAddress, "does not match the host name"},
+		} {
+			if p.is {
+				out = append(out, fact("Certificate problem", p.what))
+			}
+		}
+		// The other names on the certificate are hosts run by the same party.
+		for _, name := range append([]string{r.SubjectCN}, r.SubjectAN...) {
+			name = hostName(name)
+			if name == "" || strings.Contains(name, "*") || name == host || seen[name] || !strings.Contains(name, ".") {
+				continue
+			}
+			seen[name] = true
+			f := Finding{Type: Hostname, Value: name, Details: map[string]string{"from": "certificate"}}
+			if kind == Domain && strings.HasSuffix(name, "."+host) {
+				f = Finding{Type: Subdomain, Value: name}
+			}
+			out = append(out, f)
+		}
+	}
+	return out, "", nil
+}
+
+func parseWafw00f(stdout []byte) ([]Finding, string, error) {
+	var doc []struct {
+		Detected     bool   `json:"detected"`
+		Firewall     string `json:"firewall"`
+		Manufacturer string `json:"manufacturer"`
+		URL          string `json:"url"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(stdout), &doc); err != nil {
+		return nil, "", err
+	}
+	if len(doc) == 0 {
+		return nil, "", errors.New("the report is empty; the tool's output format may have changed")
+	}
+	var out []Finding
+	for _, d := range doc {
+		if !d.Detected || d.Firewall == "" || d.Firewall == "None" {
+			continue
+		}
+		f := fact("WAF", d.Firewall)
+		if d.Manufacturer != "" && d.Manufacturer != "None" {
+			f.Details = map[string]string{"maker": d.Manufacturer}
+		}
+		out = append(out, f)
+	}
+	if len(out) == 0 {
+		return nil, "no firewall detected", nil
 	}
 	return out, "", nil
 }

@@ -29,8 +29,9 @@ func (a *app) mcpCmd(version string) *cobra.Command {
 		Short: "Serve ot's tools to an AI agent over the Model Context Protocol",
 		Long: `Serve ot's tools to an AI agent over the Model Context Protocol (stdio).
 
-The agent can list tools, run a merged scan of a username, email, domain or
-phone number, and run any installed tool with its own arguments.
+The agent can list tools, run a merged scan of a username, email address,
+domain, phone number, IP address or URL, and run any installed tool with
+its own arguments.
 
 Two things are off unless you turn them on:
   --allow-active    let the agent run tools that send traffic to the target
@@ -48,8 +49,8 @@ turns that off; "ot telemetry" shows exactly what is sent.`,
 			srv := &mcp.Server{
 				Name:    "ot",
 				Version: version,
-				Instructions: "ot runs open-source OSINT tools. Use `scan` for a merged answer about a username, email, " +
-					"domain or phone number. Use `list_tools` to see what is installed, and `run_tool` to run one tool " +
+				Instructions: "ot runs open-source OSINT tools. Use `scan` for a merged answer about a username, email address, " +
+					"domain, phone number, IP address or URL. Use `list_tools` to see what is installed, and `run_tool` to run one tool " +
 					"with its own command-line arguments. Only investigate targets the user asked about.",
 				Tools: a.mcpTools(allowActive, allowInstall),
 			}
@@ -134,13 +135,11 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 			},
 		},
 		{
-			Name: "scan",
-			Description: "Run several installed tools against one target at once and return the merged findings. " +
-				"Kinds: username (sherlock, maigret, socialscan), email (holehe, socialscan), domain (subfinder, theharvester; dnstwist on request), phone (phoneinfoga). " +
-				"All of these are passive lookups. A scan can take a few minutes.",
-			InputSchema: object([]string{"kind", "target"}, map[string]any{
-				"kind":            map[string]any{"type": "string", "enum": scan.Kinds, "description": "What the target is."},
-				"target":          prop("string", "The username, email address, domain name or phone number (with country code, such as +14155550100)."),
+			Name:        "scan",
+			Description: a.mcpScanDescription(allowActive),
+			InputSchema: object([]string{"target"}, map[string]any{
+				"target":          prop("string", "The username, email address, domain name, phone number (with country code, such as +14155550100), IP address or URL."),
+				"kind":            map[string]any{"type": "string", "enum": scan.Kinds, "description": "What the target is. Leave it out to have it read from the target's form; give it when that is ambiguous, as for the username john.doe, which reads as a domain."},
 				"tools":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Tools to use instead of the defaults for this kind."},
 				"timeout_seconds": prop("integer", "How long each tool may run. Default 300."),
 				"limit":           prop("integer", "Most findings to return per finding type. Default 100; the totals are always reported."),
@@ -156,7 +155,13 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 				if err := json.Unmarshal(raw, &in); err != nil {
 					return "", err
 				}
-				kind := strings.ToLower(in.Kind)
+				kind := strings.ToLower(strings.TrimSpace(in.Kind))
+				if kind == "" {
+					var err error
+					if kind, _, err = scan.Detect(in.Target); err != nil {
+						return "", err
+					}
+				}
 				target, err := scan.Normalize(kind, in.Target)
 				if err != nil {
 					return "", err
@@ -165,18 +170,34 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 				if err != nil {
 					return "", err
 				}
-				var ready []*scan.Adapter
-				var missing []string
-				for _, ad := range adapters {
-					if a.st.Get(ad.Tool) == nil {
-						missing = append(missing, ad.Tool)
-						continue
+				ready, missing, unusable := a.usable(adapters)
+				// Tools that connect to the target wait for the user's say-so.
+				var held []string
+				if !allowActive {
+					held = a.activeTools(ready)
+					kept := ready[:0:0]
+					for _, ad := range ready {
+						if !hasFold(held, ad.Tool) {
+							kept = append(kept, ad)
+						}
 					}
-					ready = append(ready, ad)
+					ready = kept
 				}
 				if len(ready) == 0 {
-					return "", fmt.Errorf("none of the tools for a %s scan are installed (%s); install them with `ot install %s`",
-						kind, strings.Join(missing, ", "), strings.Join(missing, " "))
+					var why []string
+					if len(held) > 0 {
+						why = append(why, fmt.Sprintf("%s %s traffic to the target, and this server was started without --allow-active: "+
+							"ask the user to confirm they are authorised to scan the target and to restart `ot mcp` with that flag",
+							strings.Join(held, ", "), plural(len(held), "sends", "send")))
+					}
+					if len(missing) > 0 {
+						why = append(why, fmt.Sprintf("%s %s not installed: the user can install with `ot install %s`",
+							strings.Join(missing, ", "), plural(len(missing), "is", "are"), strings.Join(missing, " ")))
+					}
+					for tool, reason := range unusable {
+						why = append(why, tool+": "+reason)
+					}
+					return "", fmt.Errorf("no tool can scan %s here. %s", scan.Noun(kind), strings.Join(why, ". "))
 				}
 				runner, err := a.scanRunner(ready)
 				if err != nil {
@@ -210,6 +231,12 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 				}
 				if len(missing) > 0 {
 					out["not_installed"] = missing
+				}
+				if len(held) > 0 {
+					out["needs_allow_active"] = held
+				}
+				if len(unusable) > 0 {
+					out["not_usable"] = unusable
 				}
 				return toJSON(out)
 			},
@@ -253,7 +280,7 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 				}
 				rctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 				defer cancel()
-				stdout, stderr, runErr := runner(rctx, t.Name, in.Args, "")
+				stdout, stderr, runErr := runner(rctx, t.Name, in.Args, "", nil)
 
 				out := map[string]any{"exit_code": 0}
 				var xe *exec.ExitError
@@ -310,6 +337,30 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 		}
 	}
 	return tools
+}
+
+// mcpScanDescription tells the model which tools scan each kind of target,
+// and which of them it may not use on this server.
+func (a *app) mcpScanDescription(allowActive bool) string {
+	var kinds []string
+	for _, kind := range scan.Kinds {
+		defaults, optional := scan.Tools(kind)
+		line := kind + " (" + strings.Join(defaults, ", ")
+		if len(optional) > 0 {
+			line += "; on request " + strings.Join(optional, ", ")
+		}
+		kinds = append(kinds, line+")")
+	}
+	active := a.activeTools(scan.Adapters)
+	rule := "They connect to the target, which the user has allowed on this server."
+	if !allowActive {
+		rule = "They connect to the target and are left out here, because this server was started without --allow-active; " +
+			"a scan says so under needs_allow_active."
+	}
+	return "Run several installed tools against one target at once and return the merged findings. " +
+		"Kinds and their tools: " + strings.Join(kinds, ", ") + ". " +
+		"Most of these look the target up in public sources. The exceptions are " + strings.Join(active, ", ") + ". " + rule +
+		" A scan can take a few minutes."
 }
 
 // clip shortens long output, keeping the start and the end.
