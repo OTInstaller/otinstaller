@@ -31,9 +31,58 @@ jobs:
       - name: Test for data races
         if: matrix.os == 'ubuntu-latest'
         run: go test -race ./...
-      - name: Cross-compile every release target
-        if: matrix.os == 'ubuntu-latest'
+
+  # A release has to be the same files whichever system builds it, so that
+  # anyone can check a published one against its source; see
+  # tools/release/source.go. Each system builds every release target here,
+  # and the job after this one compares what they made.
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux }
+          - { os: macos-latest, name: macos }
+          - { os: windows-latest, name: windows }
+    runs-on: ${{ matrix.os }}
+    outputs:
+      linux: ${{ steps.sums.outputs.linux }}
+      macos: ${{ steps.sums.outputs.macos }}
+      windows: ${{ steps.sums.outputs.windows }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build every release target
         run: go run ./tools/release -version 0.0.0-ci -out dist
+      - name: Report the checksums
+        id: sums
+        shell: bash
+        run: |
+          cat dist/checksums.txt
+          echo "${{ matrix.name }}=$(awk '{ printf "%s %s;", $1, $2 }' dist/checksums.txt)" >> "$GITHUB_OUTPUT"
+
+  reproducible:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare the builds of the three systems
+        env:
+          LINUX: ${{ needs.build.outputs.linux }}
+          MACOS: ${{ needs.build.outputs.macos }}
+          WINDOWS: ${{ needs.build.outputs.windows }}
+        run: |
+          show() { echo "== built on $1"; echo "$2" | tr ';' '\n'; }
+          if [ -n "$LINUX" ] && [ "$LINUX" = "$MACOS" ] && [ "$LINUX" = "$WINDOWS" ]; then
+            show "Linux, macOS and Windows alike" "$LINUX"
+            exit 0
+          fi
+          show Linux "$LINUX"
+          show macOS "$MACOS"
+          show Windows "$WINDOWS"
+          echo "::error::The three systems did not build the same release files."
+          exit 1
 
   # Mistakes the compiler accepts, for the code of each platform, and known
   # vulnerabilities in the Go release and the modules ot is built with. The

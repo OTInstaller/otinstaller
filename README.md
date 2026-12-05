@@ -319,7 +319,18 @@ Go dependencies are deliberately few: `cobra` for the command line, `yaml.v3` fo
 
 Releases are built with [`tools/release`](tools/release), which makes the six platform builds, `checksums.txt` and its signature, plus Scoop, Homebrew and winget manifests in `dist/packaging` (not published anywhere yet). The maintainers sign them with the release key and publish them, together with the website and the signed registry index, at otinstaller.com. [`tools/sitedata`](tools/sitedata) prepares what the site is built from; the site itself is kept in a separate repository.
 
-Pushing a tag such as `v0.6.0` also runs [`release.yml`](.github/workflows/release.yml), which builds that version again and keeps the files on a GitHub release in this repository as a record. Its archives are a separate build, so their checksums differ from the ones on otinstaller.com; install from otinstaller.com or with `ot self-update`.
+A release is built from a commit, not from the directory the tool is run in. `tools/release` unpacks the commit into an empty directory and builds it there, with the Go release that `go.mod` names and with build settings of its own, so nothing is taken from the machine: not an edited file, not the line endings of a Windows checkout, not a `GOFLAGS` someone set. The same version of the same commit is then the same six archives, byte for byte, on Linux, macOS and Windows. CI builds them on all three and fails if they differ.
+
+So anyone can check a published release against its source:
+
+```console
+$ git checkout v0.6.0
+$ go run ./tools/release -version 0.6.0 -verify https://otinstaller.com/releases/v0.6.0/checksums.txt
+```
+
+This builds the version again and fails unless every file's checksum is the published one. It holds for releases after 0.5.0. Releases up to 0.5.0 were built from a working directory and cannot be built again exactly.
+
+Pushing a tag such as `v0.6.0` also runs [`release.yml`](.github/workflows/release.yml), which builds that version, keeps the files on a GitHub release in this repository as a record, and fails if the release of that version on otinstaller.com is not the same files. Install from otinstaller.com or with `ot self-update`.
 
 ## Contributing
 

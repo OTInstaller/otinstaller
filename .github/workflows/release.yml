@@ -32,3 +32,20 @@ jobs:
         with:
           name: packaging
           path: dist/packaging
+      # The build above is of the tagged commit. If the release with this
+      # version on otinstaller.com is not the same files, it was built from
+      # something else, and this run fails to say so. It comes last, so the
+      # record is kept either way.
+      - name: Compare with the release on otinstaller.com
+        run: |
+          url="https://otinstaller.com/releases/$GITHUB_REF_NAME/checksums.txt"
+          if ! curl -fsSL -o published.txt "$url"; then
+            echo "::notice::$url is not there yet, so there was nothing to compare with. To compare later: go run ./tools/release -version ${GITHUB_REF_NAME#v} -verify $url"
+            exit 0
+          fi
+          if diff <(sort dist/checksums.txt) <(tr -d '\r' < published.txt | sort); then
+            echo "The release on otinstaller.com is what this tag builds."
+          else
+            echo "::error::The release on otinstaller.com is not what this tag builds: its checksums.txt differs from the one built here."
+            exit 1
+          fi

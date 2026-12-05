@@ -6,6 +6,13 @@
 //
 // The signature is what `ot self-update` trusts, so a published release must
 // be signed. -genkey makes a key; its public half goes in internal/sign/keys.go.
+//
+// What is built is the commit that is checked out, not the files in the
+// directory, and the result is the same on every machine; source.go says
+// how. -verify builds a version again and compares it with a published
+// checksums.txt:
+//
+//	go run ./tools/release -version 0.6.0 -verify https://otinstaller.com/releases/v0.6.0/checksums.txt
 package main
 
 import (
@@ -16,14 +23,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"text/template"
 
@@ -47,6 +55,7 @@ func main() {
 	wingetID := flag.String("winget-id", "OTInstaller.ot", "winget package identifier")
 	key := flag.String("key", os.Getenv("OT_RELEASE_KEY"), "secret key file that signs checksums.txt (default: $OT_RELEASE_KEY); without one the build is not signed")
 	genkey := flag.String("genkey", "", "write a new secret key to this file, print its public key and stop")
+	verify := flag.String("verify", "", "after building, compare the checksums with this published checksums.txt (a file or an https address) and fail if they differ")
 	flag.Parse()
 	if *genkey != "" {
 		if err := generateKey(*genkey); err != nil {
@@ -57,9 +66,33 @@ func main() {
 	if *version == "" || strings.HasPrefix(*version, "v") {
 		fatal("pass -version without a leading v, such as -version 0.1.0")
 	}
-	if err := run(*version, *out, strings.TrimRight(*site, "/"), *license, *wingetID, *key); err != nil {
+	if err := run(*version, *out, strings.TrimRight(*site, "/"), *license, *wingetID, *key, *verify); err != nil {
 		fatal(err.Error())
 	}
+}
+
+// rerunEnv marks a copy of this program started by rerun.
+const rerunEnv = "OT_RELEASE_RERUN"
+
+// rerun starts this program again under the Go release go.mod names. The
+// archives are compressed by the Go that runs this program, so it has to be
+// the same one everywhere, as the compiler is.
+func rerun(want string) error {
+	if os.Getenv(rerunEnv) != "" {
+		return fmt.Errorf("this is %s, and it was started as %s", runtime.Version(), want)
+	}
+	fmt.Printf("this is %s and go.mod names %s: starting again with that one\n", runtime.Version(), want)
+	cmd := exec.Command("go", append([]string{"run", "./tools/release"}, os.Args[1:]...)...)
+	cmd.Env = append(os.Environ(), "GOTOOLCHAIN="+want, rerunEnv+"=1")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return errors.New("the run under " + want + " failed; it says why above")
+		}
+		return err
+	}
+	return nil
 }
 
 // generateKey writes a new release key. It never replaces a file: losing a
@@ -92,25 +125,12 @@ func generateKey(path string) error {
 	return nil
 }
 
-// commitTime is the time of the commit being built, in seconds since 1970.
-func commitTime() (string, error) {
-	out, err := exec.Command("git", "log", "-1", "--format=%ct").Output()
-	if err != nil {
-		return "", fmt.Errorf("reading the time of the commit being released: %w", err)
-	}
-	s := strings.TrimSpace(string(out))
-	if n, err := strconv.ParseInt(s, 10, 64); err != nil || n <= 0 {
-		return "", fmt.Errorf("git gave %q as the time of the commit being released", s)
-	}
-	return s, nil
-}
-
 func fatal(msg string) {
 	fmt.Fprintln(os.Stderr, "release:", msg)
 	os.Exit(1)
 }
 
-func run(version, out, site, license, wingetID, keyPath string) error {
+func run(version, out, site, license, wingetID, keyPath, verify string) error {
 	// The key is read first: a release that cannot be signed should fail
 	// before six builds, not after.
 	var key *sign.SecretKey
@@ -121,23 +141,51 @@ func run(version, out, site, license, wingetID, keyPath string) error {
 		}
 		key = &k
 	}
-	// When the built-in manifests were made: a copy of ot uses a published
-	// registry only if it is newer (internal/registry/index.go).
-	serial, err := commitTime()
+	work, err := os.MkdirTemp("", "ot-release-")
 	if err != nil {
 		return err
 	}
+	defer os.RemoveAll(work)
+
+	// The commit, not this directory, is what is built; see source.go.
+	src := filepath.Join(work, "src")
+	c, err := exportCommit(".", src)
+	if err != nil {
+		return err
+	}
+	gomod, err := os.ReadFile(filepath.Join(src, "go.mod"))
+	if err != nil {
+		return err
+	}
+	goVersion, err := toolchain(gomod)
+	if err != nil {
+		return err
+	}
+	if runtime.Version() != goVersion {
+		return rerun(goVersion)
+	}
+	settings, err := goSettings()
+	if err != nil {
+		return err
+	}
+	fmt.Printf("building commit %s with %s\n", c.hash, goVersion)
+	if n := len(c.changed); n > 0 {
+		shown := c.changed
+		if n > 5 {
+			shown = shown[:5]
+		}
+		fmt.Printf("note: %d file(s) here differ from that commit and are NOT in this build: %s\n", n, strings.Join(shown, ", "))
+	}
+	// When the built-in manifests were made: a copy of ot uses a published
+	// registry only if it is newer (internal/registry/index.go).
+	serial := c.time
+
 	if err := os.RemoveAll(out); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	work, err := os.MkdirTemp("", "ot-release-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(work)
 
 	sums := map[string]string{}
 	var lines []string
@@ -148,8 +196,9 @@ func run(version, out, site, license, wingetID, keyPath string) error {
 			exe = "ot.exe"
 		}
 		bin := filepath.Join(work, goos+"_"+goarch, exe)
-		cmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-s -w -X main.version="+version+" -X "+registry.BuiltinSerialVar+"="+serial, "-o", bin, "./cmd/ot")
-		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
+		cmd := exec.Command("go", buildArgs(version, serial, registry.BuiltinSerialVar, bin)...)
+		cmd.Dir = src
+		cmd.Env = buildEnv(os.Environ(), settings, goos, goarch, goVersion)
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("building %s/%s: %w", goos, goarch, err)
@@ -157,8 +206,8 @@ func run(version, out, site, license, wingetID, keyPath string) error {
 		name := fmt.Sprintf("ot_%s_%s_%s", version, goos, goarch)
 		files := map[string]string{exe: bin}
 		for _, extra := range []string{"README.md", "LICENSE"} {
-			if _, err := os.Stat(extra); err == nil {
-				files[extra] = extra
+			if _, err := os.Stat(filepath.Join(src, extra)); err == nil {
+				files[extra] = filepath.Join(src, extra)
 			}
 		}
 		if goos == "windows" {
@@ -198,9 +247,27 @@ func run(version, out, site, license, wingetID, keyPath string) error {
 
 	if license == "" {
 		fmt.Println("no -license given: skipped the Scoop, Homebrew and winget manifests")
+	} else if err := packaging(filepath.Join(out, "packaging"), version, site, license, wingetID, sums); err != nil {
+		return err
+	}
+
+	if verify == "" {
 		return nil
 	}
-	return packaging(filepath.Join(out, "packaging"), version, site, license, wingetID, sums)
+	published, err := fetchList(verify)
+	if err != nil {
+		return fmt.Errorf("reading the published checksums: %w", err)
+	}
+	lines, differ := compare(checksumList(checksums), checksumList(published))
+	fmt.Println()
+	for _, line := range lines {
+		fmt.Println(line)
+	}
+	if differ > 0 {
+		return fmt.Errorf("%d file(s) are not what commit %s builds as version %s: %s", differ, c.hash, version, verify)
+	}
+	fmt.Printf("\n%s is what commit %s builds as version %s\n", verify, c.hash, version)
+	return nil
 }
 
 func packZip(path string, files map[string]string) error {
