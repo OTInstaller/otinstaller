@@ -58,7 +58,9 @@ turns that off; "ot telemetry" shows exactly what is sent.`,
 				Version: version,
 				Instructions: "ot runs open-source OSINT tools. Use `scan` for a merged answer about a username, email address, " +
 					"domain, phone number, IP address or URL. Use `list_tools` to see what is installed, and `run_tool` to run one tool " +
-					"with its own command-line arguments. Only investigate targets the user asked about.",
+					"with its own command-line arguments. A case is a named set of scans kept on the user's machine: `save_to_case` adds " +
+					"a scan to one, `list_cases` and `get_case` read them back, and `case_changes` shows what changed between two scans " +
+					"of the same target. Only investigate targets the user asked about.",
 				Tools: a.mcpTools(allowActive, allowInstall),
 			}
 			// A newer registry, for the next time the server starts.
@@ -102,10 +104,15 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 	// Installing changes the shared install state; one at a time.
 	var installMu sync.Mutex
 
+	// The scans of this session, so that one can be saved to a case later.
+	scans := &scanMemory{reports: map[string]*scan.Report{}}
+
 	tools := []mcp.Tool{
 		{
 			Name:        "list_tools",
+			Title:       "List OSINT tools",
 			Description: "List the OSINT tools ot knows, with what each does, the target kinds it accepts and whether it is installed.",
+			ReadOnly:    true, Local: true, Structured: true,
 			InputSchema: object(nil, map[string]any{
 				"query":          prop("string", "Only tools matching these words (name, category, target kind or description)."),
 				"installed_only": prop("boolean", "Only tools that are installed."),
@@ -130,6 +137,9 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 					Installed   bool     `json:"installed"`
 					ActiveScan  bool     `json:"active_scan,omitempty"`
 					Notes       string   `json:"notes,omitempty"`
+					// NoProxy is why the tool will not be started while
+					// this server sends tools through a proxy.
+					NoProxy string `json:"not_through_proxy,omitempty"`
 				}
 				rows := []row{}
 				for _, t := range list {
@@ -137,14 +147,18 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 					if in.InstalledOnly && !installed {
 						continue
 					}
-					rows = append(rows, row{t.Name, t.Description, t.Categories, t.Inputs, installed, t.ActiveScan, t.Notes})
+					rows = append(rows, row{t.Name, t.Description, t.Categories, t.Inputs, installed, t.ActiveScan, t.Notes, a.proxyBlock(t.Name)})
 				}
-				return toJSON(rows)
+				return toJSON(map[string]any{"tools": rows})
 			},
 		},
 		{
 			Name:        "scan",
+			Title:       "Scan a target",
 			Description: a.mcpScanDescription(allowActive),
+			// A scan changes nothing here: its report is kept only if
+			// save_to_case is called with its scan_id.
+			ReadOnly: true, Structured: true,
 			InputSchema: object([]string{"target"}, map[string]any{
 				"target":          prop("string", "The username, email address, domain name, phone number (with country code, such as +14155550100), IP address or URL."),
 				"kind":            map[string]any{"type": "string", "enum": scan.Kinds, "description": "What the target is. Leave it out to have it read from the target's form; give it when that is ambiguous, as for the username john.doe, which reads as a domain."},
@@ -215,7 +229,12 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 				if in.Timeout > 0 {
 					timeout = time.Duration(min(in.Timeout, 1800)) * time.Second
 				}
-				rep := scan.Run(ctx, kind, target, ready, runner, timeout, nil)
+				// A client that asked for progress hears of each tool as it finishes.
+				finished := 0
+				rep := scan.Run(ctx, kind, target, ready, runner, timeout, func(r scan.ToolResult) {
+					finished++
+					mcp.Progress(ctx, finished, len(ready), fmt.Sprintf("%s: %s, %d found", r.Tool, r.Status, r.Findings))
+				})
 				rep.Proxied = a.proxy != nil
 
 				limit := 100
@@ -232,7 +251,8 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 					}
 				}
 				out := map[string]any{
-					"kind": rep.Kind, "target": rep.Target, "tools": rep.Tools,
+					"scan_id": scans.keep(rep),
+					"kind":    rep.Kind, "target": rep.Target, "tools": rep.Tools,
 					"totals_by_type": totals, "findings": shown,
 				}
 				if len(shown) < len(rep.Findings) {
@@ -254,9 +274,13 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 			},
 		},
 		{
-			Name: "run_tool",
+			Name:  "run_tool",
+			Title: "Run one tool",
 			Description: "Run one installed tool with its own command-line arguments and return its output and exit code. " +
 				"Use the tool's --help (or -h) first if unsure of its arguments. No shell is involved: pass each argument as a separate array item.",
+			// A tool's own options can write and overwrite files, so
+			// nothing reassuring is said about this one.
+			Structured: true,
 			InputSchema: object([]string{"tool"}, map[string]any{
 				"tool":            prop("string", "Tool name, as shown by list_tools."),
 				"args":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Arguments for the tool."},
@@ -317,11 +341,14 @@ func (a *app) mcpTools(allowActive, allowInstall bool) []mcp.Tool {
 			},
 		},
 	}
+	tools = append(tools, a.mcpCaseTools(scans)...)
 
 	if allowInstall {
 		tools = append(tools, mcp.Tool{
 			Name:        "install_tool",
+			Title:       "Install a tool",
 			Description: "Install a tool from ot's registry at its pinned, checksum-verified version.",
+			Additive:    true,
 			InputSchema: object([]string{"tool"}, map[string]any{"tool": prop("string", "Tool name, as shown by list_tools.")}),
 			Handler: func(ctx context.Context, raw json.RawMessage) (string, error) {
 				var in struct {
