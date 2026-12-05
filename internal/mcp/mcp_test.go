@@ -225,3 +225,160 @@ func TestObserveSeesHandshakeListingAndCalls(t *testing.T) {
 	s.in.Close()
 	<-s.done
 }
+
+// described starts a server that offers one tool of each kind and returns
+// how a client speaking version is told about them.
+func described(t *testing.T, version string) map[string]map[string]any {
+	t.Helper()
+	obj := map[string]any{"type": "object"}
+	noop := func(context.Context, json.RawMessage) (string, error) { return "{}", nil }
+	s := start(t, &Server{Name: "ot", Tools: []Tool{
+		{Name: "look", Title: "Look something up", Description: "d", InputSchema: obj, ReadOnly: true, Local: true, Handler: noop},
+		{Name: "add", Description: "d", InputSchema: obj, Additive: true, Handler: noop},
+		{Name: "anything", Description: "d", InputSchema: obj, Handler: noop},
+	}})
+	if version != "" {
+		s.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + version + `"}}`)
+		s.recv()
+	}
+	s.send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	out := map[string]map[string]any{}
+	for _, raw := range s.recv()["result"].(map[string]any)["tools"].([]any) {
+		tool := raw.(map[string]any)
+		out[tool["name"].(string)] = tool
+	}
+	s.in.Close()
+	<-s.done
+	return out
+}
+
+func TestToolsCarryHintsForClientsThatKnowThem(t *testing.T) {
+	tools := described(t, "2025-11-25")
+	hints := func(name string) map[string]any { return tools[name]["annotations"].(map[string]any) }
+
+	look := hints("look")
+	if look["readOnlyHint"] != true || look["openWorldHint"] != false || look["title"] != "Look something up" {
+		t.Errorf("look: %v", look)
+	}
+	// Whether a tool destroys anything is only asked of one that changes something.
+	if _, ok := look["destructiveHint"]; ok {
+		t.Errorf("a read-only tool says whether it is destructive: %v", look)
+	}
+	if tools["look"]["title"] != "Look something up" {
+		t.Errorf("look has no title of its own: %v", tools["look"])
+	}
+	if add := hints("add"); add["readOnlyHint"] != false || add["destructiveHint"] != false || add["openWorldHint"] != true {
+		t.Errorf("add: %v", add)
+	}
+	// With nothing said, a client must assume the worst.
+	if h := hints("anything"); h["readOnlyHint"] != false || h["destructiveHint"] != true || h["openWorldHint"] != true {
+		t.Errorf("anything: %v", h)
+	}
+
+	// The first revision knew none of this, and neither does a client that
+	// never said which it speaks.
+	for _, version := range []string{"2024-11-05", ""} {
+		old := described(t, version)["look"]
+		if len(old) != 3 {
+			t.Errorf("for %q, a tool is described with %v; want name, description and inputSchema alone", version, old)
+		}
+	}
+	// Hints came before titles.
+	mid := described(t, "2025-03-26")["look"]
+	if mid["annotations"] == nil || mid["title"] != nil {
+		t.Errorf("for 2025-03-26: %v", mid)
+	}
+}
+
+func TestStructuredResults(t *testing.T) {
+	obj := map[string]any{"type": "object"}
+	server := &Server{Name: "ot", Tools: []Tool{
+		{Name: "object", InputSchema: obj, Structured: true,
+			Handler: func(context.Context, json.RawMessage) (string, error) { return `{"n": 1}`, nil }},
+		{Name: "list", InputSchema: obj, Structured: true,
+			Handler: func(context.Context, json.RawMessage) (string, error) { return `[1, 2]`, nil }},
+		{Name: "text", InputSchema: obj,
+			Handler: func(context.Context, json.RawMessage) (string, error) { return `{"n": 1}`, nil }},
+		{Name: "fails", InputSchema: obj, Structured: true,
+			Handler: func(context.Context, json.RawMessage) (string, error) { return `{"n": 1}`, errors.New("no") }},
+	}}
+	call := func(version, tool string) map[string]any {
+		s := start(t, server)
+		defer func() { s.in.Close(); <-s.done }()
+		s.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + version + `"}}`)
+		s.recv()
+		s.send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"` + tool + `"}}`)
+		return s.recv()["result"].(map[string]any)
+	}
+
+	res := call("2025-06-18", "object")
+	if got, _ := res["structuredContent"].(map[string]any); got["n"] != float64(1) {
+		t.Errorf("structuredContent = %v", res["structuredContent"])
+	}
+	// The same result stays readable as text, for a model that reads that.
+	if got := res["content"].([]any)[0].(map[string]any)["text"]; got != `{"n": 1}` {
+		t.Errorf("text = %v", got)
+	}
+	for _, c := range []struct{ version, tool, why string }{
+		{"2025-06-18", "list", "a structured result is an object, never a list"},
+		{"2025-06-18", "text", "the tool did not say its text is an object"},
+		{"2025-06-18", "fails", "a failed call has no result"},
+		{"2025-03-26", "object", "that revision has no structured results"},
+	} {
+		if res := call(c.version, c.tool); res["structuredContent"] != nil {
+			t.Errorf("%s for %s has structuredContent %v: %s", c.tool, c.version, res["structuredContent"], c.why)
+		}
+	}
+}
+
+func TestProgress(t *testing.T) {
+	obj := map[string]any{"type": "object"}
+	server := &Server{Name: "ot", Tools: []Tool{{Name: "steps", InputSchema: obj,
+		Handler: func(ctx context.Context, _ json.RawMessage) (string, error) {
+			Progress(ctx, 1, 2, "first done")
+			Progress(ctx, 2, 2, "")
+			return "done", nil
+		}}}}
+	s := start(t, server)
+	s.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`)
+	s.recv()
+
+	// The token goes back exactly as it came, here a number.
+	s.send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"steps","_meta":{"progressToken":7}}}`)
+	first, second, result := s.recv(), s.recv(), s.recv()
+	p := first["params"].(map[string]any)
+	if first["method"] != "notifications/progress" || first["id"] != nil ||
+		p["progressToken"] != float64(7) || p["progress"] != float64(1) || p["total"] != float64(2) || p["message"] != "first done" {
+		t.Errorf("first progress = %v", first)
+	}
+	if p := second["params"].(map[string]any); p["progress"] != float64(2) || p["message"] != nil {
+		t.Errorf("second progress = %v", second)
+	}
+	if got, _ := text(result); got != "done" {
+		t.Errorf("result = %v", result)
+	}
+
+	// A client that did not ask hears nothing but the result.
+	s.send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"steps"}}`)
+	if got := s.recv(); got["id"] != float64(3) {
+		t.Errorf("unasked-for progress: %v", got)
+	}
+	s.in.Close()
+	<-s.done
+}
+
+func TestNewestRevisionIsOffered(t *testing.T) {
+	s := start(t, server())
+	// A revision the server has never heard of gets its newest in reply.
+	s.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}`)
+	if got := s.recv()["result"].(map[string]any)["protocolVersion"]; got != versions[0] {
+		t.Errorf("protocolVersion = %v; want %s", got, versions[0])
+	}
+	s.in.Close()
+	<-s.done
+	for i := 1; i < len(versions); i++ {
+		if versions[i-1] <= versions[i] {
+			t.Errorf("versions are not newest first: %v", versions)
+		}
+	}
+}

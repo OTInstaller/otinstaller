@@ -193,7 +193,20 @@ $ ot keys remove NUMVERIFY_API_KEY
 claude mcp add ot -- ot mcp
 ```
 
-It offers `list_tools`, `scan` and `run_tool`. Two things are off unless you start it with a flag:
+It offers these tools:
+
+| Tool | What it does |
+|---|---|
+| `list_tools` | Lists the tools `ot` knows and which are installed. |
+| `scan` | Runs the tools for a target and returns the merged findings, with a `scan_id`. |
+| `run_tool` | Runs one installed tool with its own arguments. |
+| `save_to_case` | Keeps a scan of this session, by its `scan_id`, in a case on your machine. |
+| `list_cases`, `get_case` | Read cases back. |
+| `case_changes` | Shows what changed between two scans of a target in a case. |
+
+Each tool tells the client whether it only reads, whether it can overwrite anything and whether it reaches the internet, so a client can decide when to ask you first. `run_tool` carries no reassurance on any of the three. A scan reports each tool as it finishes to a client that asks for progress, and results are also sent as structured data to clients that take it.
+
+Two things are off unless you start it with a flag:
 
 - `--allow-active` lets the agent run tools that send traffic to the target, such as port scanners and crawlers. Without it `scan` also leaves httpx, tlsx and wafw00f out, so it cannot scan a URL, and its result names what was left out.
 - `--allow-install` adds an `install_tool` tool.

@@ -16,10 +16,28 @@ import (
 
 // Tool is one callable the server offers.
 type Tool struct {
-	Name        string
+	Name string
+	// Title is a short name for people to read.
+	Title       string
 	Description string
 	// InputSchema is the JSON Schema of the arguments object.
 	InputSchema map[string]any
+
+	// The next three tell a client how careful to be with the tool. They
+	// are hints: a client may ask its user before a call, or not, by them.
+	//
+	// ReadOnly: the tool changes nothing on the user's machine.
+	ReadOnly bool
+	// Additive: the tool adds to what is there and never overwrites or
+	// removes. It matters only for a tool that is not ReadOnly.
+	Additive bool
+	// Local: the tool reaches nothing outside the user's machine.
+	Local bool
+
+	// Structured says the text Handler returns is a JSON object. Clients
+	// that take structured results get it as one, beside the text.
+	Structured bool
+
 	// Handler returns the text shown to the model. A returned error is
 	// reported as a failed call, not a protocol error, so the model can
 	// read it and adjust.
@@ -62,7 +80,50 @@ func (s *Server) observe(e Event) {
 }
 
 // versions are the protocol revisions this server speaks, newest first.
-var versions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
+var versions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
+
+// The revisions that added what the server sends only to clients that know
+// it. A revision is a date, so they compare as text.
+const (
+	withAnnotations = "2025-03-26" // tool annotations, a message on progress
+	withStructured  = "2025-06-18" // structured results, tool titles
+)
+
+// describe is a tool's entry in tools/list for a client speaking version.
+func (t *Tool) describe(version string) map[string]any {
+	d := map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.InputSchema}
+	if version >= withAnnotations {
+		hints := map[string]any{"readOnlyHint": t.ReadOnly, "openWorldHint": !t.Local}
+		if !t.ReadOnly {
+			hints["destructiveHint"] = !t.Additive
+		}
+		if t.Title != "" {
+			hints["title"] = t.Title
+		}
+		d["annotations"] = hints
+	}
+	if version >= withStructured && t.Title != "" {
+		d["title"] = t.Title
+	}
+	return d
+}
+
+type progressKey struct{}
+
+// Progress tells the client how far a tool call has got: done of total
+// steps, and a line about the latest. It does nothing unless the client
+// asked for progress on this call. done must grow from one call to the next.
+func Progress(ctx context.Context, done, total int, message string) {
+	if report, ok := ctx.Value(progressKey{}).(func(int, int, string)); ok {
+		report(done, total, message)
+	}
+}
+
+type notification struct {
+	JSONRPC string `json:"jsonrpc"`
+	Method  string `json:"method"`
+	Params  any    `json:"params"`
+}
 
 type request struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -96,9 +157,8 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		mu      sync.Mutex
 		running = map[string]context.CancelFunc{}
 	)
-	send := func(resp response) {
-		resp.JSONRPC = "2.0"
-		data, err := json.Marshal(resp)
+	write := func(msg any) {
+		data, err := json.Marshal(msg)
 		if err != nil {
 			return
 		}
@@ -106,6 +166,14 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		defer writeMu.Unlock()
 		out.Write(append(data, '\n'))
 	}
+	se := &conn{
+		send:    func(resp response) { resp.JSONRPC = "2.0"; write(resp) },
+		notify:  func(method string, params any) { write(notification{"2.0", method, params}) },
+		wg:      &wg,
+		mu:      &mu,
+		running: running,
+	}
+	send := se.send
 	defer wg.Wait()
 
 	r := bufio.NewReaderSize(in, 1<<20)
@@ -116,7 +184,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			if jerr := json.Unmarshal(line, &req); jerr != nil {
 				send(response{ID: json.RawMessage("null"), Error: &rpcError{-32700, "parse error: " + jerr.Error()}})
 			} else {
-				s.dispatch(ctx, req, send, &wg, &mu, running)
+				s.dispatch(ctx, req, se)
 			}
 		}
 		if errors.Is(err, io.EOF) {
@@ -131,7 +199,21 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 }
 
-func (s *Server) dispatch(ctx context.Context, req request, send func(response), wg *sync.WaitGroup, mu *sync.Mutex, running map[string]context.CancelFunc) {
+// conn is one client's connection.
+type conn struct {
+	send   func(response)
+	notify func(method string, params any)
+	// version is the protocol revision agreed in the handshake, "" before
+	// it. Only the goroutine that reads requests touches it.
+	version string
+
+	wg      *sync.WaitGroup
+	mu      *sync.Mutex
+	running map[string]context.CancelFunc
+}
+
+func (s *Server) dispatch(ctx context.Context, req request, se *conn) {
+	send, wg, mu, running := se.send, se.wg, se.mu, se.running
 	isNotification := len(req.ID) == 0
 	switch req.Method {
 	case "initialize":
@@ -149,6 +231,7 @@ func (s *Server) dispatch(ctx context.Context, req request, send func(response),
 				version = v
 			}
 		}
+		se.version = version
 		s.observe(Event{Kind: "initialize", Started: time.Now(), ClientName: p.ClientInfo.Name, ClientVersion: p.ClientInfo.Version, Protocol: version})
 		result := map[string]any{
 			"protocolVersion": version,
@@ -165,8 +248,8 @@ func (s *Server) dispatch(ctx context.Context, req request, send func(response),
 
 	case "tools/list":
 		list := make([]map[string]any, len(s.Tools))
-		for i, t := range s.Tools {
-			list[i] = map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.InputSchema}
+		for i := range s.Tools {
+			list[i] = s.Tools[i].describe(se.version)
 		}
 		send(response{ID: req.ID, Result: map[string]any{"tools": list}})
 		s.observe(Event{Kind: "tools/list", Started: time.Now()})
@@ -175,6 +258,10 @@ func (s *Server) dispatch(ctx context.Context, req request, send func(response),
 		var p struct {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
+			Meta      struct {
+				// ProgressToken is a string or a number, sent back as it came.
+				ProgressToken json.RawMessage `json:"progressToken"`
+			} `json:"_meta"`
 		}
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			send(response{ID: req.ID, Error: &rpcError{-32602, "invalid params: " + err.Error()}})
@@ -194,6 +281,19 @@ func (s *Server) dispatch(ctx context.Context, req request, send func(response),
 			p.Arguments = json.RawMessage("{}")
 		}
 		cctx, cancel := context.WithCancel(ctx)
+		version := se.version
+		if token := p.Meta.ProgressToken; len(token) > 0 && string(token) != "null" {
+			cctx = context.WithValue(cctx, progressKey{}, func(done, total int, message string) {
+				params := map[string]any{"progressToken": token, "progress": done}
+				if total > 0 {
+					params["total"] = total
+				}
+				if message != "" && version >= withAnnotations {
+					params["message"] = message
+				}
+				se.notify("notifications/progress", params)
+			})
+		}
 		id := string(req.ID)
 		mu.Lock()
 		running[id] = cancel
@@ -210,9 +310,16 @@ func (s *Server) dispatch(ctx context.Context, req request, send func(response),
 			started := time.Now()
 			text, err := tool.Handler(cctx, p.Arguments)
 			result := map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}
-			if err != nil {
+			switch {
+			case err != nil:
 				result["content"] = []map[string]any{{"type": "text", "text": err.Error()}}
 				result["isError"] = true
+			case tool.Structured && version >= withStructured:
+				// Only an object counts as a structured result.
+				var obj map[string]any
+				if json.Unmarshal([]byte(text), &obj) == nil && obj != nil {
+					result["structuredContent"] = json.RawMessage(text)
+				}
 			}
 			send(response{ID: req.ID, Result: result})
 			s.observe(Event{Kind: "tools/call", Started: started, Tool: tool.Name, Args: p.Arguments, Duration: time.Since(started), Err: err})
