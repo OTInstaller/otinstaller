@@ -71,6 +71,12 @@ func scanTargets(args, lines []string) ([]scanTarget, error) {
 // readTargets reads one target per line from a file, or from in when path
 // is "-". Blank lines and lines starting with # are skipped.
 func readTargets(path string, in io.Reader) ([]string, error) {
+	return readList(path, in, "targets")
+}
+
+// readList reads one item per line, as readTargets does. what names the
+// items, for the error messages.
+func readList(path string, in io.Reader, what string) ([]string, error) {
 	if path != "-" {
 		f, err := os.Open(path)
 		if err != nil {
@@ -88,14 +94,14 @@ func readTargets(path string, in io.Reader) ([]string, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("reading targets from %s: %w", path, err)
+		return nil, fmt.Errorf("reading %s from %s: %w", what, path, err)
 	}
 	if len(out) == 0 {
 		where := path
 		if path == "-" {
 			where = "standard input"
 		}
-		return nil, fmt.Errorf("%s holds no targets", where)
+		return nil, fmt.Errorf("%s holds no %s", where, what)
 	}
 	return out, nil
 }

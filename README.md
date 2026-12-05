@@ -46,10 +46,10 @@ go build -o bin/ot ./cmd/ot      # bin/ot.exe on Windows
 
 | Command | What it does |
 |---|---|
-| `ot list` | List every tool. `-i` shows only installed ones, `-c <category>` filters. |
+| `ot list` | List every tool. `-i` shows only installed ones, `-c <category>` filters, `--names` prints the names alone and `--lock` the installed tools with their versions. |
 | `ot search <words>` | Find tools by name, category, target kind or description. |
 | `ot info <tool>` | Show a tool's details and how it would be installed here. |
-| `ot install [tool]...` | Install tools. With no names it opens a picker. `--all` installs everything for this platform. |
+| `ot install [tool[@version]]...` | Install tools. With no names it opens a picker. `-c <category>` installs every tool of one kind, `--from <file>` the tools a file names and `--all` everything for this platform. |
 | `ot run <tool> [args]` | Run a tool. Everything after the name goes to the tool; `ot` exits with its exit code. `--proxy` and `--tor` go before the name. |
 | `ot scan [kind] <target>...` | Run every tool for a username, email address, domain, phone number, IP address or URL and merge the results. |
 | `ot case ...` | List, show, compare, export and remove saved scans. |
@@ -63,7 +63,16 @@ go build -o bin/ot ./cmd/ot      # bin/ot.exe on Windows
 | `ot registry update` | Fetch the newest published registry now. |
 | `ot registry check` | For contributors: confirm every download a manifest points to exists. |
 
-`list`, `search`, `info`, `scan` and `case` take `--json`. `ot completion <shell>` prints a completion script that also completes tool, case and key names.
+`list`, `search`, `info`, `scan` and `case` take `--json`. `ot completion <shell>` prints a completion script that also completes tool, case, key and category names.
+
+### The same tools on another machine
+
+```console
+$ ot list --lock > tools.txt       # on the first machine: sherlock@0.16.2, subfinder@2.17.0, ...
+$ ot install --from tools.txt      # on the second: the same tools at the same versions
+```
+
+The file holds one tool per line, as a name or as `name@version`; blank lines and anything after a `#` are skipped, so a team can keep one in a repository and say what each tool is for. A name without a version installs the version the registry pins. A tool installed as a system package is listed by name alone, because its version is the package manager's choice. `--from -` reads the list from standard input.
 
 ## Scanning a target
 
