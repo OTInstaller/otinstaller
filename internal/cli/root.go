@@ -157,7 +157,7 @@ func (a *app) ensureUV(ctx context.Context) (string, error) {
 	}
 	inst, err := a.install(ctx, "uv", installOpts{})
 	if err != nil {
-		return "", fmt.Errorf("Python tools need uv, and installing it failed: %w", err)
+		return "", fmt.Errorf("installing uv, which Python tools need, failed: %w", err)
 	}
 	return inst.Bin, nil
 }

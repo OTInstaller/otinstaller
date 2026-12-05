@@ -108,6 +108,9 @@ type ToolResult struct {
 	Status     string `json:"status"`
 	Findings   int    `json:"findings"`
 	DurationMS int64  `json:"duration_ms"`
+	// Unreadable is true if the tool ran but its results were not in the
+	// form ot knows: the sign that the tool changed its output.
+	Unreadable bool `json:"unreadable,omitempty"`
 	// Note qualifies an otherwise successful run, such as rate limiting.
 	Note  string `json:"note,omitempty"`
 	Error string `json:"error,omitempty"`
@@ -330,6 +333,7 @@ func runOne(ctx context.Context, kind, target string, ad *Adapter, run Runner, t
 	// Parse whatever was produced, even after a timeout or a failure: a
 	// tool that was cut short may still have reported something.
 	findings, note, parseErr := ad.Parse(kind, target, dir, stdout)
+	findings = present(findings)
 	for i := range findings {
 		findings[i].Sources = []string{ad.Tool}
 	}
@@ -352,9 +356,23 @@ func runOne(ctx context.Context, kind, target string, ad *Adapter, run Runner, t
 	case parseErr != nil && len(findings) == 0:
 		// The tool ran but its results could not be read. Reporting that
 		// as "nothing found" would hide a change in the tool's output.
+		res.Unreadable = true
 		return finish(Failed, fmt.Sprintf("could not read %s's results: %v", ad.Tool, parseErr)), nil
 	}
 	return finish(OK, ""), findings
+}
+
+// present drops the findings that have no value. A tool's output is not
+// ours to promise: a row with its main column empty would otherwise become
+// a blank line in a report, and a key that merges with every other blank.
+func present(findings []Finding) []Finding {
+	out := findings[:0]
+	for _, f := range findings {
+		if strings.TrimSpace(f.Value) != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 var ansiRE = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(\x07|\x1b\\\\)")

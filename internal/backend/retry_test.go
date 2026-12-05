@@ -83,7 +83,7 @@ func TestDownloadGivesUp(t *testing.T) {
 	}
 
 	// Nor is a download the user interrupted.
-	env, asked = flaky(t, archive, 99, overloaded)
+	env, _ = flaky(t, archive, 99, overloaded)
 	env.RetryWait = time.Hour
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {

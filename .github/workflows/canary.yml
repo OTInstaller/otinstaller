@@ -1,0 +1,58 @@
+name: Canary
+
+# Once a week, checks what the ordinary tests cannot: that the tools still
+# print what ot's parsers expect, that the parsers survive input nobody
+# wrote a test for, and that no known vulnerability has turned up in the Go
+# release or the modules ot is built with.
+#
+# A failed run is the notice. Nothing is changed here.
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Real scans with real tools; see tools/canary. A tool that changed its
+  # output, or no longer takes the arguments ot gives it, fails this job.
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go build -o ot ./cmd/ot
+      - name: Scan safe targets with every tool
+        env:
+          OT_TELEMETRY: "off"
+          OT_NO_UPDATE_CHECK: "1"
+        run: go run ./tools/canary -ot ./ot
+
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Give the parsers input nobody wrote a test for
+        run: go test ./internal/scan -run '^$' -fuzz FuzzParsers -fuzztime 5m
+      - name: Keep the input that broke one
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-failure
+          path: internal/scan/testdata/fuzz
+
+  vulnerabilities:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...

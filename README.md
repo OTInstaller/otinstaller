@@ -294,6 +294,14 @@ go test ./...
 go vet ./...
 ```
 
+CI also runs `staticcheck` for the code of each platform and `govulncheck`, which reports known vulnerabilities in the modules and in the Go release that `go.mod` names. When it reports one in the Go release, raise the `go` line.
+
+Three things guard against a tool changing under `ot`:
+
+- The parser tests use output captured from the pinned versions, and `FuzzParsers` gives every parser input nobody wrote a test for: `go test ./internal/scan -run '^$' -fuzz FuzzParsers -fuzztime 2m`.
+- `go run ./tools/canary -ot ./ot` runs real scans against targets that are safe to look up, and fails if a tool fails or prints something `ot` cannot read.
+- [`canary.yml`](.github/workflows/canary.yml) runs both, and `govulncheck`, every Monday. A failed run is the notice.
+
 Every tool is pinned to a version. `go run ./tools/pins` lists the pins that are behind upstream's newest release and `-write` moves them, keeping each manifest's layout and replacing a pinned SHA-256 with the hash of the new download. [`pins.yml`](.github/workflows/pins.yml) does this every Monday and opens one pull request; the install test runs on its branch. Opening the pull request needs the repository setting "Allow GitHub Actions to create and approve pull requests".
 
 Go dependencies are deliberately few: `cobra` for the command line, `yaml.v3` for manifests, and `golang.org/x/term` and `x/sys` for the terminal and Windows key encryption. The interactive picker, MCP server, exporters and release tooling use only the standard library.
