@@ -119,7 +119,10 @@ type Report struct {
 	Target string `json:"target"`
 	// Parent is the scan whose finding led to this one, when the target
 	// was not asked for but followed from another (`ot scan --pivot`).
-	Parent    *Ref         `json:"parent,omitempty"`
+	Parent *Ref `json:"parent,omitempty"`
+	// Proxied is true if the tools were sent through a proxy. Fewer tools
+	// can run that way, so such a scan may hold less than a direct one.
+	Proxied   bool         `json:"proxied,omitempty"`
 	StartedAt time.Time    `json:"started_at"`
 	Tools     []ToolResult `json:"tools"`
 	Findings  []Finding    `json:"findings"`

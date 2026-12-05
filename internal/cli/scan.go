@@ -150,13 +150,16 @@ addresses and related host names a scan found, each with the default tools
 for its kind. What those scans find is not followed again.
 
 The tools for a url connect to it. So do httpx, tlsx and wafw00f wherever
-they are used. Everything else looks the target up in public sources.`,
+they are used. Everything else looks the target up in public sources.
+
+` + proxyHelp,
 		Example: `  ot scan johndoe
   ot scan jane@example.com --json
   ot scan domain example.com --tools subfinder,dnstwist
   ot scan 203.0.113.7 https://example.com/login
   ot scan --file targets.txt --case acme -o acme.html
-  ot scan example.com --pivot`,
+  ot scan example.com --pivot
+  ot scan johndoe --tor`,
 		ValidArgsFunction: func(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 			if len(args) == 0 {
 				return scan.Kinds, cobra.ShellCompDirectiveNoFileComp
@@ -173,6 +176,9 @@ they are used. Everything else looks the target up in public sources.`,
 			}
 			targets, err := scanTargets(args, lines)
 			if err != nil {
+				return err
+			}
+			if err := a.useProxy(cmd); err != nil {
 				return err
 			}
 			// The tools for each kind of target in this run.
@@ -239,7 +245,7 @@ they are used. Everything else looks the target up in public sources.`,
 					byKind[kind] = kept
 					used = append(used, kept...)
 				case asked[kind]:
-					return fmt.Errorf("none of the tools that scan %s are installed", scan.Noun(kind))
+					return a.noTools("that scan " + scan.Noun(kind))
 				default:
 					// Only a pivot would have used them; the run goes on without.
 					delete(byKind, kind)
@@ -248,6 +254,11 @@ they are used. Everything else looks the target up in public sources.`,
 			if err := a.warnActive(used); err != nil {
 				return err
 			}
+			names := make([]string, len(used))
+			for i, ad := range used {
+				names[i] = ad.Tool
+			}
+			a.proxyNotice(names...)
 			runner, err := a.scanRunner(used)
 			if err != nil {
 				return err
@@ -281,6 +292,7 @@ they are used. Everything else looks the target up in public sources.`,
 				}
 				rep := a.scanOne(cmd.Context(), t.scanTarget, t.parent, byKind[t.kind], runner, timeout)
 				rep.Parent = t.parent
+				rep.Proxied = a.proxy != nil
 				reports = append(reports, rep)
 				findings += len(rep.Findings)
 				if pivot && t.parent == nil {
@@ -370,6 +382,7 @@ they are used. Everything else looks the target up in public sources.`,
 	cmd.Flags().IntVar(&limit, "limit", 50, "rows to show per section; 0 shows everything")
 	cmd.Flags().StringVar(&caseName, "case", "", "also save the report into this case (see `ot case`)")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "also write the report to a file: .html, .md, .json or .csv")
+	proxyFlags(cmd)
 	cmd.RegisterFlagCompletionFunc("case", a.completeCases)
 	cmd.RegisterFlagCompletionFunc("tools", func(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 		var names []string
@@ -438,7 +451,12 @@ func (a *app) usable(adapters []*scan.Adapter) (ready []*scan.Adapter, missing [
 	unusable = map[string]string{}
 	for _, ad := range adapters {
 		inst := a.st.Get(ad.Tool)
+		// Asked first, so that ot does not offer to install a tool it would
+		// then leave out.
+		why := a.proxyBlock(ad.Tool)
 		switch {
+		case why != "":
+			unusable[ad.Tool] = "it would not go through the proxy, because " + why
 		case inst == nil:
 			if !hasFold(missing, ad.Tool) {
 				missing = append(missing, ad.Tool)
@@ -486,13 +504,22 @@ func (a *app) readyAdapters(ctx context.Context, adapters []*scan.Adapter, insta
 		}
 	}
 	if len(ready) == 0 {
-		return nil, errors.New("none of the tools for this scan are installed")
+		return nil, a.noTools("for this scan")
 	}
 	names := map[string]bool{}
 	for _, ad := range ready {
 		names[ad.Tool] = true
 	}
 	return names, nil
+}
+
+// noTools is the error for a scan left with no tool to run. which finishes
+// "the tools ...".
+func (a *app) noTools(which string) error {
+	if a.proxy != nil {
+		return fmt.Errorf("none of the tools %s are both installed and able to go through the proxy", which)
+	}
+	return fmt.Errorf("none of the tools %s are installed", which)
 }
 
 // activeTools names the tools among the adapters that send traffic to
@@ -548,6 +575,16 @@ func (a *app) scanRunner(adapters []*scan.Adapter) (scan.Runner, error) {
 	}
 	return func(ctx context.Context, tool string, args []string, dir string, stdin []byte) ([]byte, []byte, error) {
 		inst := a.st.Get(tool)
+		environ := os.Environ()
+		if a.proxy != nil {
+			// The callers leave such a tool out; this is the last check
+			// before a process starts.
+			if why := a.proxyBlock(tool); why != "" {
+				return nil, nil, a.proxyRefusal(tool, why)
+			}
+			args = a.proxy.Args(tool, args)
+			environ = a.proxy.Environ(tool, environ)
+		}
 		b, err := backend.For(inst.Method, &env)
 		if err != nil {
 			return nil, nil, err
@@ -560,7 +597,7 @@ func (a *app) scanRunner(adapters []*scan.Adapter) (scan.Runner, error) {
 		cmd.Dir = dir
 		// Python tools default to the console code page on Windows and
 		// crash on site names outside it once output is a pipe.
-		cmd.Env = append(os.Environ(), "NO_COLOR=1", "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8")
+		cmd.Env = append(environ, "NO_COLOR=1", "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8")
 		cmd.Env = append(cmd.Env, keys[tool]...)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr

@@ -12,6 +12,7 @@ import (
 
 	"github.com/otinstaller/otinstaller/internal/backend"
 	"github.com/otinstaller/otinstaller/internal/paths"
+	"github.com/otinstaller/otinstaller/internal/proxy"
 	"github.com/otinstaller/otinstaller/internal/registry"
 	"github.com/otinstaller/otinstaller/internal/secrets"
 	"github.com/otinstaller/otinstaller/internal/selfupdate"
@@ -30,6 +31,8 @@ type app struct {
 	st   *state.State
 	env  *backend.Env
 	keys *secrets.Store
+	// proxy is what tools are sent through, if the run asked for one.
+	proxy *proxy.Setting
 }
 
 // exitError carries a wrapped tool's exit code out through cobra without
