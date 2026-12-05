@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -67,14 +68,27 @@ func (a *app) printTools(tools []*registry.Tool, asJSON bool) error {
 }
 
 func (a *app) listCmd() *cobra.Command {
-	var installed, asJSON bool
+	var installed, asJSON, names, lock bool
 	var category string
 	cmd := &cobra.Command{
 		Use:     "list",
 		Aliases: []string{"ls"},
 		Short:   "List the tools ot can install",
-		Args:    cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		Long: `List the tools ot can install.
+
+--names prints the names alone, one per line. --lock prints the installed
+tools each with its version, as "ot install --from" reads them, to set up
+another machine with the same tools.`,
+		Example: `  ot list
+  ot list --installed
+  ot list --category domain --names
+  ot list --lock > tools.txt`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if (names || lock) && asJSON || names && lock {
+				return errors.New("use one of --json, --names and --lock")
+			}
+			installed = installed || lock
 			var tools []*registry.Tool
 			for _, t := range a.reg.All() {
 				if installed && a.st.Get(t.Name) == nil {
@@ -84,6 +98,17 @@ func (a *app) listCmd() *cobra.Command {
 					continue
 				}
 				tools = append(tools, t)
+			}
+			if names || lock {
+				for _, t := range tools {
+					line := t.Name
+					// A system package has no version of ot's choosing.
+					if inst := a.st.Get(t.Name); lock && inst != nil && inst.Method != registry.System && inst.Version != "" {
+						line += "@" + inst.Version
+					}
+					fmt.Fprintln(cmd.OutOrStdout(), line)
+				}
+				return nil
 			}
 			if len(tools) == 0 && !asJSON {
 				if installed {
@@ -99,6 +124,14 @@ func (a *app) listCmd() *cobra.Command {
 	cmd.Flags().BoolVarP(&installed, "installed", "i", false, "show only installed tools")
 	cmd.Flags().StringVarP(&category, "category", "c", "", "show only tools in a category")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	cmd.Flags().BoolVar(&names, "names", false, "print only the names, one per line")
+	cmd.Flags().BoolVar(&lock, "lock", false, "print the installed tools as name@version, for `ot install --from`")
+	cmd.RegisterFlagCompletionFunc("category", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+		if err := a.load(); err != nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		return a.categories(), cobra.ShellCompDirectiveNoFileComp
+	})
 	return cmd
 }
 

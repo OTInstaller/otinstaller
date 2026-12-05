@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -115,26 +116,48 @@ func (a *app) install(ctx context.Context, name string, o installOpts) (*state.I
 func (a *app) installCmd() *cobra.Command {
 	var o installOpts
 	var all bool
+	var category, from string
 	cmd := &cobra.Command{
-		Use:   "install [tool]...",
+		Use:   "install [tool[@version]]...",
 		Short: "Install one or more tools",
 		Long: `Install one or more tools.
 
 ot installs the version pinned in its registry and verifies release
-downloads against the checksums published with the release.
+downloads against the checksums published with the release. Write
+tool@version to have another version of one tool.
 
-With no tool names, ot opens a list to pick from.`,
+With no tool names, ot opens a list to pick from. --category installs every
+tool of one kind, and --from the tools named in a file, one per line, as
+"ot list --lock" writes them: that is how to set a second machine up like
+the first.`,
 		Example: `  ot install sherlock
   ot install subfinder httpx gitleaks
   ot install trufflehog --method docker
-  ot install maigret --latest`,
+  ot install maigret --latest
+  ot install sherlock@0.16.0
+  ot install --category username
+  ot list --lock > tools.txt && ot install --from tools.txt`,
 		ValidArgsFunction: a.completeTools(false),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all {
-				if len(args) > 0 {
+				if len(args) > 0 || category != "" || from != "" {
 					return errors.New("use --all or name tools, not both")
 				}
 				args = a.installableHere()
+			}
+			if from != "" {
+				lines, err := readList(from, cmd.InOrStdin(), "tools")
+				if err != nil {
+					return err
+				}
+				args = append(args, lines...)
+			}
+			if category != "" {
+				names, err := a.inCategory(category)
+				if err != nil {
+					return err
+				}
+				args = append(args, names...)
 			}
 			if len(args) == 0 {
 				picked, err := a.pickTools()
@@ -143,15 +166,30 @@ With no tool names, ot opens a list to pick from.`,
 				}
 				args = picked
 			}
+			wanted, err := installList(args)
+			if err != nil {
+				return err
+			}
+			args = args[:0]
+			for _, w := range wanted {
+				args = append(args, w.name)
+			}
 			if o.version != "" && len(args) > 1 {
-				return errors.New("--version applies to one tool; install the others separately")
+				return errors.New("--version applies to one tool; write tool@version to give each its own")
 			}
 			if o.version != "" && o.latest {
 				return errors.New("use --version or --latest, not both")
 			}
 			var failed []string
-			for _, name := range args {
-				if _, err := a.install(cmd.Context(), name, o); err != nil {
+			for _, w := range wanted {
+				name, opts := w.name, o
+				if w.version != "" {
+					if o.version != "" || o.latest {
+						return fmt.Errorf("%s@%s names a version, and so does --version or --latest: use one", w.name, w.version)
+					}
+					opts.version = w.version
+				}
+				if _, err := a.install(cmd.Context(), name, opts); err != nil {
 					if cmd.Context().Err() != nil {
 						return errors.New("interrupted")
 					}
@@ -174,6 +212,14 @@ With no tool names, ot opens a list to pick from.`,
 	cmd.Flags().BoolVar(&o.latest, "latest", false, "install the newest upstream release instead of the pinned one")
 	cmd.Flags().BoolVarP(&o.force, "force", "f", false, "reinstall even if already installed")
 	cmd.Flags().BoolVar(&all, "all", false, "install every tool available for this platform")
+	cmd.Flags().StringVarP(&category, "category", "c", "", "install every tool in this category that is available for this platform")
+	cmd.Flags().StringVar(&from, "from", "", "install the tools named in this file, one per line (\"-\" reads standard input)")
+	cmd.RegisterFlagCompletionFunc("category", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+		if err := a.load(); err != nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		return a.categories(), cobra.ShellCompDirectiveNoFileComp
+	})
 	cmd.RegisterFlagCompletionFunc("method", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		return []string{registry.GitHub, registry.UV, registry.Source, registry.Docker, registry.System}, cobra.ShellCompDirectiveNoFileComp
 	})
@@ -356,6 +402,81 @@ func (a *app) pickTools() ([]string, error) {
 	names := make([]string, len(chosen))
 	for i, c := range chosen {
 		names[i] = tools[c].Name
+	}
+	return names, nil
+}
+
+// wantedTool is one tool to install, with the version asked for, if any.
+type wantedTool struct{ name, version string }
+
+// installList reads the tools named on the command line or in a file: each
+// is a name, or name@version. A name given twice is installed once, and
+// must not ask for two versions.
+func installList(args []string) ([]wantedTool, error) {
+	var out []wantedTool
+	at := map[string]int{}
+	for _, arg := range args {
+		// A list file may say what a tool is for after its name.
+		if i := strings.Index(arg, "#"); i >= 0 {
+			arg = arg[:i]
+		}
+		name, version, pinned := strings.Cut(strings.TrimSpace(arg), "@")
+		name, version = strings.ToLower(strings.TrimSpace(name)), strings.TrimSpace(version)
+		switch {
+		case name == "" && !pinned:
+			continue
+		case name == "" || pinned && version == "":
+			return nil, fmt.Errorf("%q is not a tool or tool@version", strings.TrimSpace(arg))
+		}
+		if i, seen := at[name]; seen {
+			switch {
+			case out[i].version == version || version == "":
+			case out[i].version == "":
+				out[i].version = version
+			default:
+				return nil, fmt.Errorf("%s is asked for at both %s and %s", name, out[i].version, version)
+			}
+			continue
+		}
+		at[name] = len(out)
+		out = append(out, wantedTool{name, version})
+	}
+	return out, nil
+}
+
+// categories lists every category a tool is in.
+func (a *app) categories() []string {
+	var out []string
+	for _, t := range a.reg.All() {
+		for _, c := range t.Categories {
+			if !hasFold(out, c) {
+				out = append(out, c)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// inCategory names the tools of a category that can be installed here.
+func (a *app) inCategory(category string) ([]string, error) {
+	category = strings.TrimSpace(category)
+	var names []string
+	known := false
+	for _, t := range a.reg.All() {
+		if !hasFold(t.Categories, category) {
+			continue
+		}
+		known = true
+		if _, err := t.MethodFor(a.env.OS, a.env.Arch, ""); err == nil {
+			names = append(names, t.Name)
+		}
+	}
+	switch {
+	case !known:
+		return nil, fmt.Errorf("no tool is in the category %q. The categories are: %s", category, strings.Join(a.categories(), ", "))
+	case len(names) == 0:
+		return nil, fmt.Errorf("none of the tools in the category %q can be installed on %s/%s", category, a.env.OS, a.env.Arch)
 	}
 	return names, nil
 }
