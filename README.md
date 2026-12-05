@@ -51,7 +51,7 @@ go build -o bin/ot ./cmd/ot      # bin/ot.exe on Windows
 | `ot info <tool>` | Show a tool's details and how it would be installed here. |
 | `ot install [tool]...` | Install tools. With no names it opens a picker. `--all` installs everything for this platform. |
 | `ot run <tool> [args]` | Run a tool. Everything after the name goes to the tool; `ot` exits with its exit code. |
-| `ot scan <kind> <target>` | Run every tool for a username, email, domain or phone number and merge the results. |
+| `ot scan [kind] <target>...` | Run every tool for a username, email address, domain, phone number, IP address or URL and merge the results. |
 | `ot case ...` | List, show, export and remove saved scans. |
 | `ot keys ...` | Store API keys and pass each one only to the tools that use it. |
 | `ot update [tool]...` | Move installed tools to the registry's pinned versions. `--latest` uses upstream's newest release; `--check` only reports. |
@@ -86,12 +86,26 @@ The tools run in parallel. A finding reported by several tools is listed once, w
 |---|---|---|
 | `username` | sherlock, maigret, socialscan | profile URLs, plus profile details where a site exposes them |
 | `email` | holehe, socialscan | sites the address is registered on |
-| `domain` | subfinder, theharvester (dnstwist with `--tools`) | subdomains, email addresses, IPs, look-alike domains |
+| `domain` | subfinder, theharvester, dnsx, checkdmarc (dnstwist, httpx, tlsx with `--tools`) | subdomains, email addresses, IPs, DNS records, SPF, DMARC and DNSSEC, look-alike domains |
 | `phone` | phoneinfoga | number format and country, prepared web searches |
+| `ip` | dnsx, ipinfo, cdncheck (httpx, tlsx with `--tools`) | location, network and ASN, reverse DNS, the CDN, cloud or firewall the address belongs to |
+| `url` | httpx, tlsx (wafw00f with `--tools`) | status, page title, web server, technologies, IP addresses, the TLS certificate and the other host names on it |
+
+`ot` reads the kind from the target's form, so `ot scan jane@example.com` and `ot scan 203.0.113.7` work as they are. Name the kind first when the form is ambiguous: `ot scan username john.doe`, which would otherwise be read as a domain.
+
+Several targets are scanned one after another, each with the tools for its kind:
+
+```console
+$ ot scan johndoe jane@example.com example.com
+$ ot scan --file targets.txt --case acme       # one target per line; # starts a comment
+$ subfinder -d example.com -silent | ot scan --file - --tools dnsx --json
+```
 
 Useful flags: `--tools a,b` picks the tools, `--timeout 10m` sets the per-tool limit, `--limit 0` prints every row, `--install` installs missing tools without asking.
 
 If a tool fails, times out or changes its output format, the scan says so for that tool and still reports what the others found.
+
+Most scans only look the target up in public sources. httpx, tlsx and wafw00f connect to it, so they are defaults only for a URL, and `ot` shows the same one-time reminder as for `ot run`. wafw00f is never a default: it provokes the firewall with requests that look like attacks.
 
 ### Cases and reports
 
@@ -127,7 +141,7 @@ claude mcp add ot -- ot mcp
 
 It offers `list_tools`, `scan` and `run_tool`. Two things are off unless you start it with a flag:
 
-- `--allow-active` lets the agent run tools that send traffic to the target, such as port scanners and crawlers.
+- `--allow-active` lets the agent run tools that send traffic to the target, such as port scanners and crawlers. Without it `scan` also leaves httpx, tlsx and wafw00f out, so it cannot scan a URL, and its result names what was left out.
 - `--allow-install` adds an `install_tool` tool.
 
 `run_tool` gives the agent each tool's full command line, including options that write files, so treat it like handing the agent a terminal restricted to those tools.

@@ -1,11 +1,12 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +25,95 @@ import (
 	"github.com/otinstaller/otinstaller/internal/ui"
 )
 
+// scanTarget is one thing to scan.
+type scanTarget struct {
+	kind, target string
+	// also is a second kind the target's form fits, when ot chose the kind.
+	also string
+}
+
+// scanTargets works out what to scan from the command's arguments and the
+// lines of a targets file. A first argument that names a kind applies to
+// every target; without one, each target's kind is read from its form.
+func scanTargets(args, lines []string) ([]scanTarget, error) {
+	kind := ""
+	if len(args) > 0 && scan.IsKind(strings.ToLower(args[0])) {
+		kind, args = strings.ToLower(args[0]), args[1:]
+	}
+	raw := append(append([]string{}, args...), lines...)
+	if len(raw) == 0 {
+		if kind != "" {
+			return nil, fmt.Errorf("name %s to scan after %q. To scan a username spelled %q, run `ot scan username %s`", scan.Noun(kind), kind, kind, kind)
+		}
+		return nil, errors.New("name a target to scan, such as `ot scan johndoe` or `ot scan example.com`")
+	}
+	var out []scanTarget
+	seen := map[string]bool{}
+	for _, r := range raw {
+		t := scanTarget{kind: kind}
+		var err error
+		if kind == "" {
+			if t.kind, t.also, err = scan.Detect(r); err != nil {
+				return nil, err
+			}
+		}
+		if t.target, err = scan.Normalize(t.kind, r); err != nil {
+			return nil, err
+		}
+		if k := t.kind + "\x00" + t.target; !seen[k] {
+			seen[k] = true
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+// readTargets reads one target per line from a file, or from in when path
+// is "-". Blank lines and lines starting with # are skipped.
+func readTargets(path string, in io.Reader) ([]string, error) {
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		in = f
+	}
+	var out []string
+	sc := bufio.NewScanner(in)
+	for sc.Scan() {
+		line := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "\uFEFF"))
+		if line != "" && !strings.HasPrefix(line, "#") {
+			out = append(out, line)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("reading targets from %s: %w", path, err)
+	}
+	if len(out) == 0 {
+		where := path
+		if path == "-" {
+			where = "standard input"
+		}
+		return nil, fmt.Errorf("%s holds no targets", where)
+	}
+	return out, nil
+}
+
+// scanKindsHelp lists the tools that scan each kind, for help texts.
+func scanKindsHelp() string {
+	var b strings.Builder
+	for _, kind := range scan.Kinds {
+		defaults, optional := scan.Tools(kind)
+		fmt.Fprintf(&b, "  %-10s %s", kind, strings.Join(defaults, ", "))
+		if len(optional) > 0 {
+			fmt.Fprintf(&b, "   (%s with --tools)", strings.Join(optional, ", "))
+		}
+		b.WriteString("\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
 func (a *app) scanCmd() *cobra.Command {
 	var (
 		tools   []string
@@ -31,28 +121,34 @@ func (a *app) scanCmd() *cobra.Command {
 		install bool
 		timeout time.Duration
 		limit   int
+		file    string
 		// caseName and output say where to keep the report.
 		caseName string
 		output   string
 	)
 	cmd := &cobra.Command{
-		Use:   "scan <username|email|domain|phone> <target>",
-		Short: "Run several tools against one target and merge the results",
-		Long: `Run several tools against one target and merge the results.
+		Use:   "scan [kind] <target>...",
+		Short: "Run several tools against a target and merge the results",
+		Long: `Run several tools against a target and merge the results.
 
 ot starts every tool that handles the target kind at the same time, reads
 each one's output, and lists every finding once with the tools that
 reported it.
 
-  username   sherlock, maigret, socialscan
-  email      holehe, socialscan
-  domain     subfinder, theharvester   (dnstwist with --tools)
-  phone      phoneinfoga`,
-		Example: `  ot scan username johndoe
-  ot scan email jane@example.com --json
+` + scanKindsHelp() + `
+
+ot reads the kind from the target's form. Name it first to be explicit, as
+in "ot scan username john.doe", which would otherwise read as a domain.
+Several targets are scanned one after another; --file reads them from a
+file, one per line.
+
+The tools for a url connect to it. So do httpx, tlsx and wafw00f wherever
+they are used. Everything else looks the target up in public sources.`,
+		Example: `  ot scan johndoe
+  ot scan jane@example.com --json
   ot scan domain example.com --tools subfinder,dnstwist
-  ot scan phone +14155550100`,
-		Args: cobra.ExactArgs(2),
+  ot scan 203.0.113.7 https://example.com/login
+  ot scan --file targets.txt --case acme -o acme.html`,
 		ValidArgsFunction: func(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 			if len(args) == 0 {
 				return scan.Kinds, cobra.ShellCompDirectiveNoFileComp
@@ -60,14 +156,34 @@ reported it.
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			kind := strings.ToLower(args[0])
-			target, err := scan.Normalize(kind, args[1])
+			var lines []string
+			if file != "" {
+				var err error
+				if lines, err = readTargets(file, cmd.InOrStdin()); err != nil {
+					return err
+				}
+			}
+			targets, err := scanTargets(args, lines)
 			if err != nil {
 				return err
 			}
-			adapters, err := scan.For(kind, tools)
-			if err != nil {
-				return err
+			// The tools for each kind of target in this run.
+			byKind := map[string][]*scan.Adapter{}
+			var wanted []*scan.Adapter
+			for _, t := range targets {
+				if _, done := byKind[t.kind]; done {
+					continue
+				}
+				adapters, err := scan.For(t.kind, tools)
+				if err != nil {
+					// The tools asked for may show that the kind was misread.
+					if t.also != "" {
+						return fmt.Errorf("%w. %s was read as %s; to scan it as %s, run `ot scan %s %s`", err, t.target, scan.Noun(t.kind), scan.Noun(t.also), t.also, t.target)
+					}
+					return err
+				}
+				byKind[t.kind] = adapters
+				wanted = append(wanted, adapters...)
 			}
 			// Check where results will go before spending minutes scanning.
 			if caseName != "" {
@@ -78,84 +194,103 @@ reported it.
 			if output != "" && !hasFold(export.Formats, filepath.Ext(output)) && !strings.EqualFold(filepath.Ext(output), ".htm") {
 				return fmt.Errorf("cannot tell the format of %q: use a name ending in %s", output, strings.Join(export.Formats, ", "))
 			}
-			adapters, err = a.readyAdapters(cmd.Context(), adapters, install)
+			ready, err := a.readyAdapters(cmd.Context(), wanted, install)
 			if err != nil {
 				return err
 			}
-
-			runner, err := a.scanRunner(adapters)
-			if err != nil {
-				return err
-			}
-			names := make([]string, len(adapters))
-			for i, ad := range adapters {
-				names[i] = ad.Tool
-			}
-			info("%s Scanning %s %s with %s", ui.Cyan("→"), kind, ui.Bold(target), strings.Join(names, ", "))
-
-			// One progress line stays live while tools run; it is cleared
-			// and redrawn around each tool's result line.
-			remaining := append([]string(nil), names...)
-			stop := ui.Spin("running " + strings.Join(remaining, ", "))
-			onDone := func(r scan.ToolResult) {
-				stop()
-				printToolResult(r)
-				for i, n := range remaining {
-					if n == r.Tool {
-						remaining = append(remaining[:i], remaining[i+1:]...)
-						break
+			var used []*scan.Adapter
+			for _, t := range targets {
+				kept := byKind[t.kind][:0:0]
+				for _, ad := range byKind[t.kind] {
+					if ready[ad.Tool] {
+						kept = append(kept, ad)
 					}
 				}
-				stop = func() {}
-				if len(remaining) > 0 {
-					stop = ui.Spin("running " + strings.Join(remaining, ", "))
+				if len(kept) == 0 {
+					return fmt.Errorf("none of the tools that scan %s are installed", scan.Noun(t.kind))
+				}
+				byKind[t.kind] = kept
+				used = append(used, kept...)
+			}
+			if err := a.warnActive(used); err != nil {
+				return err
+			}
+			runner, err := a.scanRunner(used)
+			if err != nil {
+				return err
+			}
+
+			start := time.Now()
+			var reports []*scan.Report
+			findings, worked := 0, false
+			for i, t := range targets {
+				if cmd.Context().Err() != nil {
+					break
+				}
+				if i > 0 {
+					info("")
+				}
+				rep := a.scanOne(cmd.Context(), t, byKind[t.kind], runner, timeout)
+				reports = append(reports, rep)
+				findings += len(rep.Findings)
+				if !asJSON {
+					if len(targets) > 1 {
+						fmt.Printf("\n%s %s\n", ui.Cyan("▸"), ui.Bold(t.kind+" "+t.target))
+					}
+					printReport(rep, limit)
+				}
+				succeeded := 0
+				for _, tr := range rep.Tools {
+					if tr.Status == scan.OK {
+						succeeded++
+					}
+				}
+				worked = worked || succeeded > 0 || len(rep.Findings) > 0
+				info("")
+				info("%d finding(s) from %d of %d tool(s) in %s", len(rep.Findings), succeeded, len(rep.Tools),
+					(time.Duration(maxDuration(rep)) * time.Millisecond).Round(time.Second))
+				// Saved as it finishes, so an interrupted run keeps the scans it completed.
+				if caseName != "" {
+					if _, err := cases.Save(paths.Cases(), caseName, rep); err != nil {
+						return fmt.Errorf("saving to case %s: %w", caseName, err)
+					}
 				}
 			}
-			start := time.Now()
-			rep := scan.Run(cmd.Context(), kind, target, adapters, runner, timeout, onDone)
-			stop()
 
 			if asJSON {
-				enc := json.NewEncoder(os.Stdout)
-				enc.SetIndent("", "  ")
-				if err := enc.Encode(rep); err != nil {
+				if err := export.JSON(os.Stdout, reports); err != nil {
 					return err
 				}
-			} else {
-				printReport(rep, limit)
 			}
-			info("")
-			if caseName != "" {
-				if _, err := cases.Save(paths.Cases(), caseName, rep); err != nil {
-					return fmt.Errorf("saving to case %s: %w", caseName, err)
+			if len(targets) > 1 {
+				info("")
+				info("%d finding(s) across %d of %d target(s) in %s", findings, len(reports), len(targets), time.Since(start).Round(time.Second))
+			}
+			if caseName != "" && len(reports) > 0 {
+				info("%s Saved %d scan(s) to case %s", ui.OK(), len(reports), ui.Bold(caseName))
+			}
+			if output != "" && len(reports) > 0 {
+				title := fmt.Sprintf("%s scan: %s", targets[0].kind, targets[0].target)
+				if len(targets) > 1 {
+					title = fmt.Sprintf("Scan of %d targets", len(targets))
 				}
-				info("%s Saved to case %s", ui.OK(), ui.Bold(caseName))
-			}
-			if output != "" {
-				if err := export.Write(output, fmt.Sprintf("%s scan: %s", kind, target), []*scan.Report{rep}); err != nil {
+				if err := export.Write(output, title, reports); err != nil {
 					return err
 				}
 				info("%s Wrote %s", ui.OK(), output)
 			}
-
-			succeeded := 0
-			for _, t := range rep.Tools {
-				if t.Status == scan.OK {
-					succeeded++
-				}
-			}
-			info("%d finding(s) from %d of %d tool(s) in %s", len(rep.Findings), succeeded, len(rep.Tools), time.Since(start).Round(time.Second))
 			if cmd.Context().Err() != nil {
 				return errors.New("interrupted; the results above are partial")
 			}
-			if succeeded == 0 && len(rep.Findings) == 0 {
+			if !worked {
 				return &exitError{1} // each failure is already printed
 			}
 			return nil
 		},
 	}
 	cmd.Flags().StringSliceVarP(&tools, "tools", "t", nil, "comma-separated tools to use instead of the defaults")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print the full report as JSON")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "read more targets from this file, one per line (\"-\" reads standard input)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the full report as JSON; several targets print an array")
 	cmd.Flags().BoolVar(&install, "install", false, "install any tools the scan needs without asking")
 	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Minute, "how long each tool may run")
 	cmd.Flags().IntVar(&limit, "limit", 50, "rows to show per section; 0 shows everything")
@@ -165,7 +300,7 @@ reported it.
 	cmd.RegisterFlagCompletionFunc("tools", func(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 		var names []string
 		for _, ad := range scan.Adapters {
-			if len(args) == 0 || ad.Supports(strings.ToLower(args[0])) {
+			if (len(args) == 0 || !scan.IsKind(strings.ToLower(args[0])) || ad.Supports(strings.ToLower(args[0]))) && !hasFold(names, ad.Tool) {
 				names = append(names, ad.Tool)
 			}
 		}
@@ -174,15 +309,75 @@ reported it.
 	return cmd
 }
 
-// readyAdapters drops the adapters whose tool cannot be used, offering to
-// install the missing ones first.
-func (a *app) readyAdapters(ctx context.Context, adapters []*scan.Adapter, install bool) ([]*scan.Adapter, error) {
-	var missing []string
-	for _, ad := range adapters {
-		if a.st.Get(ad.Tool) == nil {
-			missing = append(missing, ad.Tool)
+// maxDuration is how long a scan took: its tools run side by side, so
+// that is the time of the slowest.
+func maxDuration(rep *scan.Report) int64 {
+	var ms int64
+	for _, t := range rep.Tools {
+		ms = max(ms, t.DurationMS)
+	}
+	return ms
+}
+
+// scanOne scans one target, showing each tool's result as it finishes.
+func (a *app) scanOne(ctx context.Context, t scanTarget, adapters []*scan.Adapter, runner scan.Runner, timeout time.Duration) *scan.Report {
+	names := make([]string, len(adapters))
+	for i, ad := range adapters {
+		names[i] = ad.Tool
+	}
+	info("%s Scanning %s %s with %s", ui.Cyan("→"), t.kind, ui.Bold(t.target), strings.Join(names, ", "))
+	if t.also != "" {
+		info("  %s", ui.Dim(fmt.Sprintf("Read as %s. To scan it as %s, run `ot scan %s %s`.", scan.Noun(t.kind), scan.Noun(t.also), t.also, t.target)))
+	}
+
+	// One progress line stays live while tools run; it is cleared and
+	// redrawn around each tool's result line.
+	remaining := append([]string(nil), names...)
+	stop := ui.Spin("running " + strings.Join(remaining, ", "))
+	onDone := func(r scan.ToolResult) {
+		stop()
+		printToolResult(r)
+		for i, n := range remaining {
+			if n == r.Tool {
+				remaining = append(remaining[:i], remaining[i+1:]...)
+				break
+			}
+		}
+		stop = func() {}
+		if len(remaining) > 0 {
+			stop = ui.Spin("running " + strings.Join(remaining, ", "))
 		}
 	}
+	rep := scan.Run(ctx, t.kind, t.target, adapters, runner, timeout, onDone)
+	stop()
+	return rep
+}
+
+// usable sorts the adapters of a scan into those whose tool can run it
+// now, the tools that are not installed, and the tools that are installed
+// in a way a scan cannot use, with the reason.
+func (a *app) usable(adapters []*scan.Adapter) (ready []*scan.Adapter, missing []string, unusable map[string]string) {
+	unusable = map[string]string{}
+	for _, ad := range adapters {
+		inst := a.st.Get(ad.Tool)
+		switch {
+		case inst == nil:
+			if !hasFold(missing, ad.Tool) {
+				missing = append(missing, ad.Tool)
+			}
+		case inst.Method == registry.Docker && ad.NeedsDir:
+			unusable[ad.Tool] = fmt.Sprintf("it is installed with Docker, and scans need its result files. Reinstall with `ot install %s --force --method uv`", ad.Tool)
+		default:
+			ready = append(ready, ad)
+		}
+	}
+	return ready, missing, unusable
+}
+
+// readyAdapters reports which of the adapters' tools can be used, offering
+// to install the missing ones first.
+func (a *app) readyAdapters(ctx context.Context, adapters []*scan.Adapter, install bool) (map[string]bool, error) {
+	_, missing, _ := a.usable(adapters)
 	if len(missing) > 0 {
 		list := strings.Join(missing, ", ")
 		switch {
@@ -205,21 +400,56 @@ func (a *app) readyAdapters(ctx context.Context, adapters []*scan.Adapter, insta
 		}
 	}
 
-	var ready []*scan.Adapter
+	ready, _, unusable := a.usable(adapters)
 	for _, ad := range adapters {
-		inst := a.st.Get(ad.Tool)
-		switch {
-		case inst == nil:
-		case inst.Method == registry.Docker && ad.NeedsDir:
-			info("%s Skipping %s: it is installed with Docker, and scans need its result files. Reinstall with `ot install %s --force --method uv`.", ui.Warn(), ad.Tool, ad.Tool)
-		default:
-			ready = append(ready, ad)
+		if why, ok := unusable[ad.Tool]; ok {
+			info("%s Skipping %s: %s.", ui.Warn(), ad.Tool, why)
+			delete(unusable, ad.Tool)
 		}
 	}
 	if len(ready) == 0 {
 		return nil, errors.New("none of the tools for this scan are installed")
 	}
-	return ready, nil
+	names := map[string]bool{}
+	for _, ad := range ready {
+		names[ad.Tool] = true
+	}
+	return names, nil
+}
+
+// activeTools names the tools among the adapters that send traffic to
+// their target.
+func (a *app) activeTools(adapters []*scan.Adapter) []string {
+	var names []string
+	for _, ad := range adapters {
+		if t, ok := a.reg.Get(ad.Tool); ok && t.ActiveScan && !hasFold(names, ad.Tool) {
+			names = append(names, ad.Tool)
+		}
+	}
+	return names
+}
+
+// warnActive shows the authorisation notice for the tools of a scan that
+// send traffic to the target, once per tool, as `ot run` does.
+func (a *app) warnActive(adapters []*scan.Adapter) error {
+	var fresh []string
+	for _, name := range a.activeTools(adapters) {
+		if !a.st.Acked(name) {
+			fresh = append(fresh, name)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+	info("%s %s %s traffic to the target. Only scan systems you own or have written permission to test.",
+		ui.Warn(), ui.Bold(strings.Join(fresh, ", ")), plural(len(fresh), "sends", "send"))
+	info("  %s", ui.Dim("This notice is shown once per tool."))
+	for _, name := range fresh {
+		if err := a.st.Ack(name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // scanRunner runs an installed tool with its output captured.
@@ -238,7 +468,7 @@ func (a *app) scanRunner(adapters []*scan.Adapter) (scan.Runner, error) {
 			keys[ad.Tool] = k
 		}
 	}
-	return func(ctx context.Context, tool string, args []string, dir string) ([]byte, []byte, error) {
+	return func(ctx context.Context, tool string, args []string, dir string, stdin []byte) ([]byte, []byte, error) {
 		inst := a.st.Get(tool)
 		b, err := backend.For(inst.Method, &env)
 		if err != nil {
@@ -256,6 +486,9 @@ func (a *app) scanRunner(adapters []*scan.Adapter) (scan.Runner, error) {
 		cmd.Env = append(cmd.Env, keys[tool]...)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if len(stdin) > 0 {
+			cmd.Stdin = bytes.NewReader(stdin)
+		}
 		// Do not wait forever on a grandchild that keeps the pipes open.
 		cmd.WaitDelay = 5 * time.Second
 		err = cmd.Run()
@@ -284,36 +517,49 @@ func printToolResult(r scan.ToolResult) {
 
 // section describes how one type of finding is tabulated.
 type section struct {
-	title   string
 	headers []string
 	row     func(f scan.Finding) []string
 }
 
 var sections = map[string]section{
-	scan.Account: {"Accounts", []string{"SITE", "URL", "FOUND BY", "PROFILE"}, func(f scan.Finding) []string {
+	scan.Account: {[]string{"SITE", "URL", "FOUND BY", "PROFILE"}, func(f scan.Finding) []string {
 		return []string{f.Name, f.Value, by(f), profile(f)}
 	}},
-	scan.Registration: {"Registered on", []string{"SITE", "DOMAIN", "FOUND BY", "RECOVERY HINTS"}, func(f scan.Finding) []string {
+	scan.Registration: {[]string{"SITE", "DOMAIN", "FOUND BY", "RECOVERY HINTS"}, func(f scan.Finding) []string {
 		return []string{f.Name, f.Value, by(f), details(f, "recovery_email", "recovery_phone", "other")}
 	}},
-	scan.Subdomain: {"Subdomains", []string{"SUBDOMAIN", "FOUND BY", "IP"}, func(f scan.Finding) []string {
+	scan.Fact: {[]string{"FIELD", "VALUE", "FOUND BY", "NOTES"}, func(f scan.Finding) []string {
+		return []string{f.Name, cell(f.Value), by(f), details(f, "problem", "warnings", "maker")}
+	}},
+	scan.Technology: {[]string{"TECHNOLOGY", "VERSION", "FOUND BY"}, func(f scan.Finding) []string {
+		return []string{f.Value, f.Details["version"], by(f)}
+	}},
+	scan.DNSRecord: {[]string{"TYPE", "VALUE", "FOUND BY", "ADDRESS"}, func(f scan.Finding) []string {
+		return []string{f.Name, cell(f.Value), by(f), f.Details["ip"]}
+	}},
+	scan.Hostname: {[]string{"HOST", "FOUND BY", "FROM"}, func(f scan.Finding) []string {
+		return []string{f.Value, by(f), f.Details["from"]}
+	}},
+	scan.Subdomain: {[]string{"SUBDOMAIN", "FOUND BY", "IP"}, func(f scan.Finding) []string {
 		return []string{f.Value, by(f), f.Details["ip"]}
 	}},
-	scan.EmailAddr: {"Email addresses", []string{"EMAIL", "FOUND BY"}, func(f scan.Finding) []string {
+	scan.EmailAddr: {[]string{"EMAIL", "FOUND BY"}, func(f scan.Finding) []string {
 		return []string{f.Value, by(f)}
 	}},
-	scan.IP: {"IP addresses", []string{"IP", "FOUND BY"}, func(f scan.Finding) []string {
+	scan.IP: {[]string{"IP", "FOUND BY"}, func(f scan.Finding) []string {
 		return []string{f.Value, by(f)}
 	}},
-	scan.Lookalike: {"Registered look-alike domains", []string{"DOMAIN", "TECHNIQUE", "IP", "MAIL SERVER"}, func(f scan.Finding) []string {
+	scan.Lookalike: {[]string{"DOMAIN", "TECHNIQUE", "IP", "MAIL SERVER"}, func(f scan.Finding) []string {
 		return []string{f.Value, f.Details["technique"], f.Details["ip"], f.Details["mail"]}
 	}},
-	scan.PhoneInfo: {"Number details", []string{"FIELD", "VALUE", "SCANNER"}, func(f scan.Finding) []string {
+	scan.PhoneInfo: {[]string{"FIELD", "VALUE", "SCANNER"}, func(f scan.Finding) []string {
 		return []string{f.Name, f.Value, f.Details["scanner"]}
 	}},
 }
 
-var sectionOrder = []string{scan.Account, scan.Registration, scan.Subdomain, scan.EmailAddr, scan.IP, scan.Lookalike, scan.PhoneInfo}
+// cell shortens a value that would push the columns after it off the
+// screen, such as a long TXT record. Exports and --json keep it whole.
+func cell(s string) string { return ui.Truncate(s, 72) }
 
 func by(f scan.Finding) string { return strings.Join(f.Sources, ", ") }
 
@@ -344,12 +590,12 @@ func printReport(rep *scan.Report, limit int) {
 		fmt.Println("\nNo findings.")
 		return
 	}
-	for _, typ := range sectionOrder {
+	for _, typ := range scan.Types {
 		list := byType[typ]
-		if len(list) == 0 {
+		sec, tabulated := sections[typ]
+		if len(list) == 0 || !tabulated {
 			continue
 		}
-		sec := sections[typ]
 		shown := list
 		if limit > 0 && len(list) > limit {
 			shown = list[:limit]
@@ -359,7 +605,7 @@ func printReport(rep *scan.Report, limit int) {
 			rows[i] = sec.row(f)
 		}
 		headers, rows := dropEmptyColumns(sec.headers, rows)
-		fmt.Printf("\n%s %s\n", ui.Bold(sec.title), ui.Dim(fmt.Sprintf("(%d)", len(list))))
+		fmt.Printf("\n%s %s\n", ui.Bold(scan.Title(typ)), ui.Dim(fmt.Sprintf("(%d)", len(list))))
 		ui.Table(os.Stdout, headers, rows)
 		if len(shown) < len(list) {
 			fmt.Println(ui.Dim(fmt.Sprintf("… %d more. Show all with --limit 0, or use --json.", len(list)-len(shown))))

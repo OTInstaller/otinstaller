@@ -93,7 +93,12 @@ Every method needs `method`, `bin` (the executable name without `.exe`) and, exc
 
 ## Add a tool to `ot scan`
 
-A scan adapter is Go code in [`internal/scan/adapters.go`](internal/scan/adapters.go): the arguments that make the tool write machine-readable output, and a parser that turns that output into findings. Add a test in `scan_test.go` using a trimmed sample of the tool's real output. A parser must return an error, not zero findings, when the output is not in the expected form, so that an upstream format change is noticed.
+A scan adapter is Go code in [`internal/scan/adapters.go`](internal/scan/adapters.go): the arguments that make the tool write machine-readable output, and a parser that turns that output into findings. Add a test in `scan_test.go` using a trimmed sample of the tool's real output. A parser must return an error, not zero findings, when the output is not in the expected form, so that an upstream format change is noticed. When the tool ran and found nothing, return no findings and a note saying so.
+
+- The kinds an adapter scans must be among the `inputs` of the tool's manifest.
+- Prefer output on standard output to result files: a tool installed with Docker cannot hand files back, so an adapter with `NeedsDir` is skipped for it. A tool that reads its targets from standard input sets `Stdin`.
+- A tool whose manifest says `active_scan: true` may be a default only for the `url` kind. For any other kind, give it a second entry without `Default`, as httpx and tlsx have; a test enforces this.
+- Use the existing finding types where they fit. `fact` is a named detail (`Name` is the field, `Value` its value); two tools that report the same field and value are merged, so keep to the field names already in use, such as `WAF` and `CDN`.
 
 ## Code changes
 

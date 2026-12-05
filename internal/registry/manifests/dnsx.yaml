@@ -3,7 +3,7 @@ description: "Fast DNS toolkit for resolving and probing large lists of hostname
 homepage: https://github.com/projectdiscovery/dnsx
 license: MIT
 categories: [domain, dns, recon]
-inputs: [domain]
+inputs: [domain, ip]
 version_args: ["-version"]
 install:
   - method: github
