@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"\": [{\"AvAilABle\":\"FAlse\",\"vAlid\":\"True\",\"suCCess\":\"True\"}]}")

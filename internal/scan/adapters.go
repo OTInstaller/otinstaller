@@ -353,6 +353,11 @@ func parseSocialscan(kind string, data []byte) ([]Finding, string, error) {
 	total, unchecked := 0, 0
 	for _, results := range doc {
 		for _, r := range results {
+			// The platform is the finding. A result without one is not a
+			// result this parser knows.
+			if strings.TrimSpace(r.Platform) == "" {
+				return nil, "", errors.New("a result names no platform; the tool's output format may have changed")
+			}
 			total++
 			if !strings.EqualFold(r.Success, "true") {
 				unchecked++
@@ -483,11 +488,16 @@ func parseHarvester(data []byte) ([]Finding, string, error) {
 		}
 		out = append(out, f)
 	}
+	// A blank entry is skipped here as it is among the hosts.
 	for _, e := range doc.Emails {
-		out = append(out, Finding{Type: EmailAddr, Value: strings.ToLower(e)})
+		if e = strings.ToLower(strings.TrimSpace(e)); e != "" {
+			out = append(out, Finding{Type: EmailAddr, Value: e})
+		}
 	}
 	for _, ip := range doc.IPs {
-		out = append(out, Finding{Type: IP, Value: ip})
+		if ip = strings.TrimSpace(ip); ip != "" {
+			out = append(out, Finding{Type: IP, Value: ip})
+		}
 	}
 	return out, "", nil
 }

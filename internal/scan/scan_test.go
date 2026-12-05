@@ -685,6 +685,9 @@ func TestRunStatuses(t *testing.T) {
 	if !strings.Contains(by["crash"].Error, "ValueError: boom") || strings.Contains(by["crash"].Error, "\x1b") {
 		t.Errorf("crash error = %q; want the tool's last line without colour codes", by["crash"].Error)
 	}
+	if !by["writer"].Unreadable {
+		t.Error("results that could not be read should be marked unreadable")
+	}
 	if !strings.Contains(by["writer"].Error, "could not read") {
 		t.Errorf("writer error = %q; a missing results file must not pass as zero findings", by["writer"].Error)
 	}

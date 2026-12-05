@@ -195,8 +195,7 @@ func TestAFailingServerNeverBlocks(t *testing.T) {
 }
 
 func TestErrorType(t *testing.T) {
-	var syntaxErr error
-	syntaxErr = json.Unmarshal([]byte("{"), &struct{}{})
+	syntaxErr := json.Unmarshal([]byte("{"), &struct{}{})
 	cases := []struct {
 		err  error
 		want string
