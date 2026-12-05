@@ -52,7 +52,7 @@ go build -o bin/ot ./cmd/ot      # bin/ot.exe on Windows
 | `ot install [tool]...` | Install tools. With no names it opens a picker. `--all` installs everything for this platform. |
 | `ot run <tool> [args]` | Run a tool. Everything after the name goes to the tool; `ot` exits with its exit code. |
 | `ot scan [kind] <target>...` | Run every tool for a username, email address, domain, phone number, IP address or URL and merge the results. |
-| `ot case ...` | List, show, export and remove saved scans. |
+| `ot case ...` | List, show, compare, export and remove saved scans. |
 | `ot keys ...` | Store API keys and pass each one only to the tools that use it. |
 | `ot update [tool]...` | Move installed tools to the registry's pinned versions. `--latest` uses upstream's newest release; `--check` only reports. |
 | `ot remove <tool>...` | Remove tools. |
@@ -101,6 +101,12 @@ $ ot scan --file targets.txt --case acme       # one target per line; # starts a
 $ subfinder -d example.com -silent | ot scan --file - --tools dnsx --json
 ```
 
+`--pivot` goes one step further. It also scans the email addresses, IP addresses and related host names the scans found, each with the default tools for its kind, and marks every such scan with the one that led to it. It adds at most 10 targets (`--pivot-limit`), does not follow what those scans find, and leaves subdomains alone: a domain can have hundreds. Nothing a pivot starts connects to a target.
+
+```console
+$ ot scan example.com --pivot --case acme
+```
+
 Useful flags: `--tools a,b` picks the tools, `--timeout 10m` sets the per-tool limit, `--limit 0` prints every row, `--install` installs missing tools without asking.
 
 If a tool fails, times out or changes its output format, the scan says so for that tool and still reports what the others found.
@@ -113,11 +119,21 @@ Most scans only look the target up in public sources. httpx, tlsx and wafw00f co
 $ ot scan username johndoe --case acme        # save into a case
 $ ot scan domain acme.example --case acme
 $ ot case show acme
-$ ot case export acme -o acme.html            # or .json, .csv
+$ ot case export acme -o acme.html            # or .md, .json, .csv
 $ ot scan email jane@acme.example -o jane.html   # one-off report, no case
 ```
 
-Cases are JSON files under `~/.ot/cases`; nothing is uploaded. The HTML report is a single self-contained file.
+Cases are JSON files under `~/.ot/cases`; nothing is uploaded. The HTML report is a single self-contained file. A report of several scans opens with a summary of them and lists what turned up for more than one target, such as two domains on the same address.
+
+Scan a target into the same case again and `ot case diff` shows what changed:
+
+```console
+$ ot case diff acme                     # newest scan of each target against the one before
+$ ot case diff acme acme.example --baseline    # one target, against its first scan
+$ ot scan domain acme.example --case acme && ot case diff acme --exit-code   # status 1 on a change, for a scheduled job
+```
+
+A finding counts as gone only if a tool that had reported it ran to the end in the newer scan. If that tool failed or was left out, the finding is listed as not compared.
 
 ## API keys
 

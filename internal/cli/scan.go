@@ -122,6 +122,9 @@ func (a *app) scanCmd() *cobra.Command {
 		timeout time.Duration
 		limit   int
 		file    string
+		// pivot also scans what the scans find, up to pivotLimit targets.
+		pivot      bool
+		pivotLimit int
 		// caseName and output say where to keep the report.
 		caseName string
 		output   string
@@ -142,13 +145,18 @@ in "ot scan username john.doe", which would otherwise read as a domain.
 Several targets are scanned one after another; --file reads them from a
 file, one per line.
 
+With --pivot, ot goes one step further: it scans the email addresses, IP
+addresses and related host names a scan found, each with the default tools
+for its kind. What those scans find is not followed again.
+
 The tools for a url connect to it. So do httpx, tlsx and wafw00f wherever
 they are used. Everything else looks the target up in public sources.`,
 		Example: `  ot scan johndoe
   ot scan jane@example.com --json
   ot scan domain example.com --tools subfinder,dnstwist
   ot scan 203.0.113.7 https://example.com/login
-  ot scan --file targets.txt --case acme -o acme.html`,
+  ot scan --file targets.txt --case acme -o acme.html
+  ot scan example.com --pivot`,
 		ValidArgsFunction: func(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 			if len(args) == 0 {
 				return scan.Kinds, cobra.ShellCompDirectiveNoFileComp
@@ -185,6 +193,22 @@ they are used. Everything else looks the target up in public sources.`,
 				byKind[t.kind] = adapters
 				wanted = append(wanted, adapters...)
 			}
+			// What the scans may lead to is scanned with the default tools
+			// for its kind, which only look a target up.
+			asked := map[string]bool{}
+			for kind := range byKind {
+				asked[kind] = true
+			}
+			if pivot {
+				for kind := range asked {
+					for _, next := range scan.PivotKinds(kind) {
+						if _, done := byKind[next]; !done {
+							byKind[next], _ = scan.For(next, nil)
+							wanted = append(wanted, byKind[next]...)
+						}
+					}
+				}
+			}
 			// Check where results will go before spending minutes scanning.
 			if caseName != "" {
 				if err := cases.ValidName(caseName); err != nil {
@@ -199,18 +223,27 @@ they are used. Everything else looks the target up in public sources.`,
 				return err
 			}
 			var used []*scan.Adapter
-			for _, t := range targets {
-				kept := byKind[t.kind][:0:0]
-				for _, ad := range byKind[t.kind] {
+			for _, kind := range scan.Kinds {
+				adapters, wanted := byKind[kind]
+				if !wanted {
+					continue
+				}
+				kept := adapters[:0:0]
+				for _, ad := range adapters {
 					if ready[ad.Tool] {
 						kept = append(kept, ad)
 					}
 				}
-				if len(kept) == 0 {
-					return fmt.Errorf("none of the tools that scan %s are installed", scan.Noun(t.kind))
+				switch {
+				case len(kept) > 0:
+					byKind[kind] = kept
+					used = append(used, kept...)
+				case asked[kind]:
+					return fmt.Errorf("none of the tools that scan %s are installed", scan.Noun(kind))
+				default:
+					// Only a pivot would have used them; the run goes on without.
+					delete(byKind, kind)
 				}
-				byKind[t.kind] = kept
-				used = append(used, kept...)
 			}
 			if err := a.warnActive(used); err != nil {
 				return err
@@ -220,21 +253,51 @@ they are used. Everything else looks the target up in public sources.`,
 				return err
 			}
 
+			// The targets asked for come first; what they lead to joins the
+			// end of the queue, and is not followed any further.
+			type job struct {
+				scanTarget
+				parent *scan.Ref
+			}
+			var queue []job
+			queued := map[scan.Ref]bool{}
+			for _, t := range targets {
+				queue = append(queue, job{scanTarget: t})
+				queued[scan.Ref{Kind: t.kind, Target: t.target}] = true
+			}
+			several := len(targets) > 1 || pivot
+			pivots, passedOver := 0, 0
+
 			start := time.Now()
 			var reports []*scan.Report
 			findings, worked := 0, false
-			for i, t := range targets {
+			for i := 0; i < len(queue); i++ {
+				t := queue[i]
 				if cmd.Context().Err() != nil {
 					break
 				}
 				if i > 0 {
 					info("")
 				}
-				rep := a.scanOne(cmd.Context(), t, byKind[t.kind], runner, timeout)
+				rep := a.scanOne(cmd.Context(), t.scanTarget, t.parent, byKind[t.kind], runner, timeout)
+				rep.Parent = t.parent
 				reports = append(reports, rep)
 				findings += len(rep.Findings)
+				if pivot && t.parent == nil {
+					for _, next := range scan.Pivots(rep) {
+						switch {
+						case queued[next] || len(byKind[next.Kind]) == 0:
+						case pivots >= pivotLimit:
+							passedOver++
+						default:
+							pivots++
+							queued[next] = true
+							queue = append(queue, job{scanTarget{kind: next.Kind, target: next.Target}, &scan.Ref{Kind: t.kind, Target: t.target}})
+						}
+					}
+				}
 				if !asJSON {
-					if len(targets) > 1 {
+					if several {
 						fmt.Printf("\n%s %s\n", ui.Cyan("▸"), ui.Bold(t.kind+" "+t.target))
 					}
 					printReport(rep, limit)
@@ -258,21 +321,30 @@ they are used. Everything else looks the target up in public sources.`,
 			}
 
 			if asJSON {
-				if err := export.JSON(os.Stdout, reports); err != nil {
+				// A run that can hold several scans always prints a list, so
+				// that what reads it need not handle two shapes.
+				write := export.JSON
+				if several {
+					write = export.JSONList
+				}
+				if err := write(os.Stdout, reports); err != nil {
 					return err
 				}
 			}
-			if len(targets) > 1 {
+			if several {
 				info("")
-				info("%d finding(s) across %d of %d target(s) in %s", findings, len(reports), len(targets), time.Since(start).Round(time.Second))
+				info("%d finding(s) across %d of %d target(s) in %s", findings, len(reports), len(queue), time.Since(start).Round(time.Second))
+			}
+			if passedOver > 0 {
+				info("%s %d more finding(s) could be scanned. Raise --pivot-limit (now %d) to follow them.", ui.Dim("-"), passedOver, pivotLimit)
 			}
 			if caseName != "" && len(reports) > 0 {
 				info("%s Saved %d scan(s) to case %s", ui.OK(), len(reports), ui.Bold(caseName))
 			}
 			if output != "" && len(reports) > 0 {
 				title := fmt.Sprintf("%s scan: %s", targets[0].kind, targets[0].target)
-				if len(targets) > 1 {
-					title = fmt.Sprintf("Scan of %d targets", len(targets))
+				if len(reports) > 1 {
+					title = fmt.Sprintf("Scan of %d targets", len(reports))
 				}
 				if err := export.Write(output, title, reports); err != nil {
 					return err
@@ -290,12 +362,14 @@ they are used. Everything else looks the target up in public sources.`,
 	}
 	cmd.Flags().StringSliceVarP(&tools, "tools", "t", nil, "comma-separated tools to use instead of the defaults")
 	cmd.Flags().StringVarP(&file, "file", "f", "", "read more targets from this file, one per line (\"-\" reads standard input)")
+	cmd.Flags().BoolVar(&pivot, "pivot", false, "also scan the email addresses, IP addresses and host names the scans find")
+	cmd.Flags().IntVar(&pivotLimit, "pivot-limit", 10, "most targets --pivot may add")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the full report as JSON; several targets print an array")
 	cmd.Flags().BoolVar(&install, "install", false, "install any tools the scan needs without asking")
 	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Minute, "how long each tool may run")
 	cmd.Flags().IntVar(&limit, "limit", 50, "rows to show per section; 0 shows everything")
 	cmd.Flags().StringVar(&caseName, "case", "", "also save the report into this case (see `ot case`)")
-	cmd.Flags().StringVarP(&output, "output", "o", "", "also write the report to a file: .html, .json or .csv")
+	cmd.Flags().StringVarP(&output, "output", "o", "", "also write the report to a file: .html, .md, .json or .csv")
 	cmd.RegisterFlagCompletionFunc("case", a.completeCases)
 	cmd.RegisterFlagCompletionFunc("tools", func(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 		var names []string
@@ -320,12 +394,16 @@ func maxDuration(rep *scan.Report) int64 {
 }
 
 // scanOne scans one target, showing each tool's result as it finishes.
-func (a *app) scanOne(ctx context.Context, t scanTarget, adapters []*scan.Adapter, runner scan.Runner, timeout time.Duration) *scan.Report {
+// parent, if set, is the scan that led to this target.
+func (a *app) scanOne(ctx context.Context, t scanTarget, parent *scan.Ref, adapters []*scan.Adapter, runner scan.Runner, timeout time.Duration) *scan.Report {
 	names := make([]string, len(adapters))
 	for i, ad := range adapters {
 		names[i] = ad.Tool
 	}
 	info("%s Scanning %s %s with %s", ui.Cyan("→"), t.kind, ui.Bold(t.target), strings.Join(names, ", "))
+	if parent != nil {
+		info("  %s", ui.Dim(fmt.Sprintf("Found by the scan of %s %s.", parent.Kind, parent.Target)))
+	}
 	if t.also != "" {
 		info("  %s", ui.Dim(fmt.Sprintf("Read as %s. To scan it as %s, run `ot scan %s %s`.", scan.Noun(t.kind), scan.Noun(t.also), t.also, t.target)))
 	}
