@@ -115,8 +115,11 @@ type ToolResult struct {
 
 // Report is the result of a scan.
 type Report struct {
-	Kind      string       `json:"kind"`
-	Target    string       `json:"target"`
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+	// Parent is the scan whose finding led to this one, when the target
+	// was not asked for but followed from another (`ot scan --pivot`).
+	Parent    *Ref         `json:"parent,omitempty"`
 	StartedAt time.Time    `json:"started_at"`
 	Tools     []ToolResult `json:"tools"`
 	Findings  []Finding    `json:"findings"`
@@ -318,6 +321,8 @@ func runOne(ctx context.Context, kind, target string, ad *Adapter, run Runner, t
 		stdin = []byte(ad.Stdin(kind, target))
 	}
 	stdout, stderr, runErr := run(tctx, ad.Tool, ad.Args(kind, target, dir), dir, stdin)
+	// Settled now: the time spent reading the results is not the tool's.
+	timedOut := errors.Is(tctx.Err(), context.DeadlineExceeded)
 
 	// Parse whatever was produced, even after a timeout or a failure: a
 	// tool that was cut short may still have reported something.
@@ -330,7 +335,7 @@ func runOne(ctx context.Context, kind, target string, ad *Adapter, run Runner, t
 	switch {
 	case ctx.Err() != nil:
 		return finish(Cancelled, ""), findings
-	case errors.Is(tctx.Err(), context.DeadlineExceeded):
+	case timedOut:
 		return finish(TimedOut, fmt.Sprintf("stopped after %s; raise it with --timeout", timeout)), findings
 	case runErr != nil && len(findings) == 0:
 		msg := lastLine(stderr)
@@ -437,6 +442,10 @@ func Merge(in []Finding) []Finding {
 }
 
 var nonAlnum = regexp.MustCompile(`[^a-z0-9]+`)
+
+// Key identifies what a finding is about, so that the same account, host
+// or record can be recognised in another scan.
+func Key(f Finding) string { return key(f) }
 
 // key identifies what a finding is about.
 func key(f Finding) string {

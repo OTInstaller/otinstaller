@@ -1,5 +1,5 @@
-// Package export writes scan reports as JSON, CSV or a self-contained
-// HTML page.
+// Package export writes scan reports as JSON, CSV, Markdown or a
+// self-contained HTML page.
 package export
 
 import (
@@ -18,7 +18,7 @@ import (
 )
 
 // Formats lists the file extensions Write understands.
-var Formats = []string{".html", ".json", ".csv"}
+var Formats = []string{".html", ".md", ".json", ".csv"}
 
 // Write saves reports to path in the format its extension names.
 func Write(path, title string, reports []*scan.Report) error {
@@ -31,6 +31,8 @@ func Write(path, title string, reports []*scan.Report) error {
 		render = func(w io.Writer) error { return CSV(w, reports) }
 	case ".html", ".htm":
 		render = func(w io.Writer) error { return HTML(w, title, reports) }
+	case ".md":
+		render = func(w io.Writer) error { return Markdown(w, title, reports) }
 	default:
 		return fmt.Errorf("cannot tell the format of %q: use a name ending in %s", path, strings.Join(Formats, ", "))
 	}
@@ -52,6 +54,16 @@ func JSON(w io.Writer, reports []*scan.Report) error {
 	if len(reports) == 1 {
 		return enc.Encode(reports[0])
 	}
+	return enc.Encode(reports)
+}
+
+// JSONList writes the reports as an array, however many there are.
+func JSONList(w io.Writer, reports []*scan.Report) error {
+	if reports == nil {
+		reports = []*scan.Report{}
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
 	return enc.Encode(reports)
 }
 
@@ -93,6 +105,89 @@ func detailText(f scan.Finding) string {
 	return strings.Join(parts, "; ")
 }
 
+// A link is a finding that turned up in the scans of more than one target:
+// two domains on one address, two addresses with one host name.
+type link struct {
+	Type, Finding string
+	Targets       []string
+}
+
+// linkTypes are the finding types worth pointing out when targets share
+// them. Facts and technologies are left out: half the web shares a CDN.
+var linkTypes = map[string]bool{
+	scan.Account: true, scan.DNSRecord: true, scan.Hostname: true, scan.Subdomain: true,
+	scan.EmailAddr: true, scan.IP: true, scan.Lookalike: true,
+}
+
+// links returns the findings shared by scans of different targets, in the
+// order reports list their types.
+func links(reports []*scan.Report) []link {
+	type entry struct {
+		f       scan.Finding
+		targets []string
+	}
+	found := map[string]*entry{}
+	var order []string
+	for _, r := range reports {
+		target := r.Kind + " " + r.Target
+		for _, f := range r.Findings {
+			if !linkTypes[f.Type] {
+				continue
+			}
+			k := scan.Key(f)
+			e, ok := found[k]
+			if !ok {
+				e = &entry{f: f}
+				found[k] = e
+				order = append(order, k)
+			}
+			seen := false
+			for _, t := range e.targets {
+				seen = seen || t == target
+			}
+			if !seen {
+				e.targets = append(e.targets, target)
+			}
+		}
+	}
+	var out []link
+	for _, k := range order {
+		if e := found[k]; len(e.targets) > 1 {
+			text := e.f.Value
+			if e.f.Name != "" {
+				text = e.f.Name + " " + e.f.Value
+			}
+			out = append(out, link{scan.Title(e.f.Type), text, e.targets})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return titleOrder(out[i].Type) < titleOrder(out[j].Type) })
+	return out
+}
+
+// titleOrder is the position of a finding type's heading in a report.
+func titleOrder(title string) int {
+	for i, t := range scan.Types {
+		if scan.Title(t) == title {
+			return i
+		}
+	}
+	return len(scan.Types)
+}
+
+// toolSummary says how the tools of a scan fared, in a few words.
+func toolSummary(tools []scan.ToolResult) string {
+	ok := 0
+	for _, t := range tools {
+		if t.Status == scan.OK {
+			ok++
+		}
+	}
+	if ok == len(tools) {
+		return fmt.Sprintf("%d of %d ran", ok, len(tools))
+	}
+	return fmt.Sprintf("%d of %d ran, %d did not finish", ok, len(tools), len(tools)-ok)
+}
+
 type htmlRow struct {
 	Name, Value, Link, Sources, Details string
 }
@@ -104,19 +199,30 @@ type htmlSection struct {
 }
 
 type htmlScan struct {
-	Kind, Target, When string
-	Tools              []scan.ToolResult
-	Total              int
-	Sections           []htmlSection
+	ID, Kind, Target, When string
+	// Parent is the scan that led to this target, if one did.
+	Parent    string
+	Tools     []scan.ToolResult
+	ToolsLine string
+	Total     int
+	Sections  []htmlSection
 }
+
+const timeLayout = "2 Jan 2006 15:04 UTC"
 
 // HTML writes a single page with no external resources, so it can be
 // emailed or archived as one file.
 func HTML(w io.Writer, title string, reports []*scan.Report) error {
 	var scans []htmlScan
 	total := 0
-	for _, r := range reports {
-		hs := htmlScan{Kind: r.Kind, Target: r.Target, When: r.StartedAt.UTC().Format("2 Jan 2006 15:04 UTC"), Tools: r.Tools, Total: len(r.Findings)}
+	for i, r := range reports {
+		hs := htmlScan{
+			ID: fmt.Sprintf("scan-%d", i+1), Kind: r.Kind, Target: r.Target, When: r.StartedAt.UTC().Format(timeLayout),
+			Tools: r.Tools, ToolsLine: toolSummary(r.Tools), Total: len(r.Findings),
+		}
+		if r.Parent != nil {
+			hs.Parent = r.Parent.Kind + " " + r.Parent.Target
+		}
 		total += len(r.Findings)
 		byType := map[string][]scan.Finding{}
 		for _, f := range r.Findings {
@@ -144,10 +250,146 @@ func HTML(w io.Writer, title string, reports []*scan.Report) error {
 	}
 	return page.Execute(w, map[string]any{
 		"Title":     title,
-		"Generated": time.Now().UTC().Format("2 Jan 2006 15:04 UTC"),
+		"Generated": time.Now().UTC().Format(timeLayout),
 		"Scans":     scans,
 		"Total":     total,
+		"Links":     links(reports),
 	})
+}
+
+// mdEscape keeps text scraped from the internet from being read as
+// Markdown: a profile's bio must not be able to add a link or a table cell.
+var mdEscape = strings.NewReplacer(
+	`\`, `\\`, "`", "\\`", `*`, `\*`, `_`, `\_`, `[`, `\[`, `]`, `\]`, `|`, `\|`,
+	`<`, `&lt;`, `>`, `&gt;`, `#`, `\#`, `!`, `\!`,
+)
+
+// mdText prepares a value for a Markdown table cell.
+func mdText(s string) string {
+	return mdEscape.Replace(strings.Join(strings.Fields(s), " "))
+}
+
+// mdValue is mdText, except that a plain web address becomes a link.
+func mdValue(s string) string {
+	if (strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")) && !strings.ContainsAny(s, " \t\r\n<>|`\\") {
+		return "<" + s + ">"
+	}
+	return mdText(s)
+}
+
+func mdTable(w io.Writer, headers []string, rows [][]string) {
+	fmt.Fprintf(w, "| %s |\n|%s\n", strings.Join(headers, " | "), strings.Repeat(" --- |", len(headers)))
+	for _, r := range rows {
+		fmt.Fprintf(w, "| %s |\n", strings.Join(r, " | "))
+	}
+	fmt.Fprintln(w)
+}
+
+// Markdown writes the reports as one Markdown document, for notes, a wiki
+// or a ticket.
+func Markdown(w io.Writer, title string, reports []*scan.Report) error {
+	bw := &errWriter{w: w}
+	total := 0
+	for _, r := range reports {
+		total += len(r.Findings)
+	}
+	fmt.Fprintf(bw, "# %s\n\n%s, %s. Generated %s by ot.\n\n", mdText(title),
+		count(len(reports), "scan"), count(total, "finding"), time.Now().UTC().Format(timeLayout))
+
+	if len(reports) > 1 {
+		fmt.Fprint(bw, "## Summary\n\n")
+		var rows [][]string
+		for _, r := range reports {
+			from := ""
+			if r.Parent != nil {
+				from = mdText(r.Parent.Kind + " " + r.Parent.Target)
+			}
+			rows = append(rows, []string{mdText(r.Target), r.Kind, r.StartedAt.UTC().Format(timeLayout), fmt.Sprint(len(r.Findings)), toolSummary(r.Tools), from})
+		}
+		mdTable(bw, []string{"Target", "Kind", "Scanned", "Findings", "Tools", "Found by the scan of"}, rows)
+		if shared := links(reports); len(shared) > 0 {
+			fmt.Fprint(bw, "### Found for more than one target\n\n")
+			rows = nil
+			for _, l := range shared {
+				rows = append(rows, []string{l.Type, mdText(l.Finding), mdText(strings.Join(l.Targets, ", "))})
+			}
+			mdTable(bw, []string{"Type", "Finding", "Targets"}, rows)
+		}
+	}
+
+	for _, r := range reports {
+		fmt.Fprintf(bw, "## %s: %s (%d)\n\nScanned %s.", r.Kind, mdText(r.Target), len(r.Findings), r.StartedAt.UTC().Format(timeLayout))
+		if r.Parent != nil {
+			fmt.Fprintf(bw, " Found by the scan of %s.", mdText(r.Parent.Kind+" "+r.Parent.Target))
+		}
+		fmt.Fprint(bw, "\n\n")
+		for _, t := range r.Tools {
+			line := fmt.Sprintf("- **%s**: %s, %d found, %s", t.Tool, t.Status, t.Findings, (time.Duration(t.DurationMS) * time.Millisecond).Round(time.Second))
+			for _, extra := range []string{t.Note, t.Error} {
+				if extra != "" {
+					line += ". " + mdText(extra)
+				}
+			}
+			fmt.Fprintln(bw, line)
+		}
+		fmt.Fprintln(bw)
+		if len(r.Findings) == 0 {
+			fmt.Fprint(bw, "No findings.\n\n")
+			continue
+		}
+		byType := map[string][]scan.Finding{}
+		for _, f := range r.Findings {
+			byType[f.Type] = append(byType[f.Type], f)
+		}
+		for _, typ := range scan.Types {
+			list := byType[typ]
+			if len(list) == 0 {
+				continue
+			}
+			named := false
+			for _, f := range list {
+				named = named || f.Name != ""
+			}
+			headers := []string{"Value", "Found by", "Details"}
+			if named {
+				headers = append([]string{"Name"}, headers...)
+			}
+			var rows [][]string
+			for _, f := range list {
+				row := []string{mdValue(f.Value), mdText(strings.Join(f.Sources, ", ")), mdText(detailText(f))}
+				if named {
+					row = append([]string{mdText(f.Name)}, row...)
+				}
+				rows = append(rows, row)
+			}
+			fmt.Fprintf(bw, "### %s (%d)\n\n", scan.Title(typ), len(list))
+			mdTable(bw, headers, rows)
+		}
+	}
+	return bw.err
+}
+
+func count(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// errWriter remembers the first failed write, so a document can be written
+// without checking every line.
+type errWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (e *errWriter) Write(p []byte) (int, error) {
+	if e.err != nil {
+		return len(p), nil
+	}
+	n, err := e.w.Write(p)
+	e.err = err
+	return n, nil
 }
 
 var page = template.Must(template.New("report").Funcs(template.FuncMap{
@@ -175,6 +417,7 @@ h3 { font-size:15px; margin:24px 0 8px; }
 .tools { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 0; padding:0; list-style:none; }
 .tools li { background:var(--soft); border:1px solid var(--line); border-radius:6px; padding:4px 10px; font-size:13px; }
 .ok { color:var(--ok); } .failed { color:var(--bad); } .timeout, .cancelled { color:var(--warn); }
+h2.plain { border-top:0; padding-top:0; margin-top:28px; }
 .scroll { overflow-x:auto; border:1px solid var(--line); border-radius:8px; }
 table { border-collapse:collapse; width:100%; font-size:14px; }
 th, td { text-align:left; padding:7px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
@@ -189,9 +432,27 @@ a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:under
 <main>
 <h1>{{.Title}}</h1>
 <p class="muted">{{len .Scans}} scan{{if ne (len .Scans) 1}}s{{end}}, {{.Total}} finding{{if ne .Total 1}}s{{end}}. Generated {{.Generated}} by ot.</p>
+{{if gt (len .Scans) 1}}
+<h2 class="plain">Summary</h2>
+<div class="scroll"><table>
+<thead><tr><th>Target</th><th>Kind</th><th>Scanned</th><th>Findings</th><th>Tools</th><th>Found by the scan of</th></tr></thead>
+<tbody>
+{{range .Scans}}<tr><td class="v"><a href="#{{.ID}}">{{.Target}}</a></td><td>{{.Kind}}</td><td>{{.When}}</td><td>{{.Total}}</td><td>{{.ToolsLine}}</td><td class="d">{{.Parent}}</td></tr>
+{{end}}</tbody>
+</table></div>
+{{if .Links}}
+<h3>Found for more than one target <span class="count">({{len .Links}})</span></h3>
+<div class="scroll"><table>
+<thead><tr><th>Type</th><th>Finding</th><th>Targets</th></tr></thead>
+<tbody>
+{{range .Links}}<tr><td>{{.Type}}</td><td class="v">{{.Finding}}</td><td class="d">{{range $i, $t := .Targets}}{{if $i}}, {{end}}{{$t}}{{end}}</td></tr>
+{{end}}</tbody>
+</table></div>
+{{end}}
+{{end}}
 {{range .Scans}}
-<h2>{{.Kind}}: {{.Target}} <span class="count">({{.Total}})</span></h2>
-<p class="muted">Scanned {{.When}}</p>
+<h2 id="{{.ID}}">{{.Kind}}: {{.Target}} <span class="count">({{.Total}})</span></h2>
+<p class="muted">Scanned {{.When}}{{if .Parent}}. Found by the scan of {{.Parent}}{{end}}</p>
 <ul class="tools">
 {{range .Tools}}<li><strong>{{.Tool}}</strong> <span class="{{.Status}}">{{.Status}}</span> · {{.Findings}} found · {{seconds .DurationMS}}{{if .Note}} · {{.Note}}{{end}}{{if .Error}} · {{.Error}}{{end}}</li>
 {{end}}</ul>
