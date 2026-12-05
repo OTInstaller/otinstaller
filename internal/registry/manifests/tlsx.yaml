@@ -1,0 +1,21 @@
+name: tlsx
+description: "Collect TLS certificate details, names and misconfigurations from hosts"
+homepage: https://github.com/projectdiscovery/tlsx
+license: MIT
+categories: [tls, certificates, recon]
+inputs: [domain, ip]
+active_scan: true
+version_args: ["-version"]
+install:
+  - method: github
+    repo: projectdiscovery/tlsx
+    version: "1.5.0"
+    tag_prefix: v
+    bin: tlsx
+    checksums: "tlsx_{version}_checksums.txt"
+    assets:
+      windows/amd64: "tlsx_{version}_windows_amd64.zip"
+      linux/amd64: "tlsx_{version}_linux_amd64.zip"
+      linux/arm64: "tlsx_{version}_linux_arm64.zip"
+      darwin/amd64: "tlsx_{version}_macOS_amd64.zip"
+      darwin/arm64: "tlsx_{version}_macOS_arm64.zip"

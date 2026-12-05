@@ -1,0 +1,23 @@
+name: nmap
+description: Network mapper for host discovery, port scanning and service detection
+homepage: https://nmap.org
+license: NPSL
+categories: [network, ports, recon]
+inputs: [ip, domain]
+active_scan: true
+version_args: ["--version"]
+install:
+  - method: system
+    bin: nmap
+    packages:
+      winget: Insecure.Nmap
+      scoop: nmap
+      choco: nmap
+      brew: nmap
+      apt: nmap
+      dnf: nmap
+      pacman: nmap
+      apk: nmap
+  - method: docker
+    image: instrumentisto/nmap
+    version: "7.98"

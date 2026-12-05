@@ -1,0 +1,94 @@
+name: Pin bumps
+
+# Once a week, moves every tool whose pinned version is behind upstream's
+# newest release, and opens one pull request with the changes. Nothing is
+# merged here: the install test runs on the branch and a person reads it.
+#
+# Opening the pull request needs the repository setting "Allow GitHub Actions
+# to create and approve pull requests" (Settings, Actions, General). Without
+# it the branch is still pushed, and the run's summary links to it.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: pins
+  cancel-in-progress: true
+
+env:
+  BRANCH: pins/weekly
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Move the pins that are behind
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: go run ./tools/pins -write -summary "$RUNNER_TEMP/report.md"
+
+      # A new release sometimes renames its downloads. Such a tool keeps its
+      # old pin and is listed, so that it does not hold the others back.
+      - name: Put back the tools whose new downloads are not there
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          go build -o "$RUNNER_TEMP/ot" ./cmd/ot
+          for file in $(git diff --name-only -- internal/registry/manifests); do
+            tool=$(basename "$file" .yaml)
+            if ! "$RUNNER_TEMP/ot" registry check "$tool"; then
+              git checkout -- "$file"
+              echo "- $tool: left at its old pin, because \`ot registry check $tool\` failed for the new release" >> "$RUNNER_TEMP/kept.md"
+            fi
+          done
+          if [ -f "$RUNNER_TEMP/kept.md" ]; then
+            { echo; echo "Put back:"; echo; cat "$RUNNER_TEMP/kept.md"; } >> "$RUNNER_TEMP/report.md"
+          fi
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - run: go test ./internal/registry
+
+      - name: Push the branch and open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- internal/registry/manifests; then
+            echo "Nothing to move." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git commit -q -m "Move pinned tools to their newest releases" -- internal/registry/manifests
+          git push --force origin "$BRANCH"
+
+          {
+            cat "$RUNNER_TEMP/report.md"
+            echo
+            echo "Made by the weekly pin-bump workflow. Before merging, check that the install test passed on this branch."
+          } > "$RUNNER_TEMP/body.md"
+          if [ -n "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/body.md"
+          elif ! gh pr create --base "${{ github.event.repository.default_branch }}" --head "$BRANCH" --title "Move pinned tools to their newest releases" --body-file "$RUNNER_TEMP/body.md"; then
+            {
+              echo
+              echo "The branch \`$BRANCH\` was pushed, but the pull request could not be opened."
+              echo "Allow GitHub Actions to create pull requests in the repository settings, or open it by hand:"
+              echo "${{ github.server_url }}/${{ github.repository }}/compare/$BRANCH?expand=1"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          # A push made with the workflow's own token starts no other workflow, so start them here.
+          gh workflow run ci.yml --ref "$BRANCH"
+          gh workflow run install-test.yml --ref "$BRANCH"

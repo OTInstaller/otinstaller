@@ -1,0 +1,20 @@
+name: cdncheck
+description: "Identify the CDN, cloud provider or WAF in front of an IP or domain"
+homepage: https://github.com/projectdiscovery/cdncheck
+license: MIT
+categories: [network, cdn, cloud]
+inputs: [ip, domain]
+version_args: ["-version"]
+install:
+  - method: github
+    repo: projectdiscovery/cdncheck
+    version: "1.4.0"
+    tag_prefix: v
+    bin: cdncheck
+    checksums: "cdncheck_{version}_checksums.txt"
+    assets:
+      windows/amd64: "cdncheck_{version}_windows_amd64.zip"
+      linux/amd64: "cdncheck_{version}_linux_amd64.zip"
+      linux/arm64: "cdncheck_{version}_linux_arm64.zip"
+      darwin/amd64: "cdncheck_{version}_macOS_amd64.zip"
+      darwin/arm64: "cdncheck_{version}_macOS_arm64.zip"

@@ -1,0 +1,12 @@
+name: maigret
+description: Build a dossier on a username from 3000+ sites, with profile data extraction
+homepage: https://github.com/soxoj/maigret
+license: MIT
+categories: [username, social, people]
+inputs: [username]
+version_args: ["--version"]
+install:
+  - method: uv
+    package: maigret
+    version: "0.6.7"
+    bin: maigret

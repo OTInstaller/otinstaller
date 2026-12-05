@@ -1,0 +1,20 @@
+name: dnsx
+description: "Fast DNS toolkit for resolving and probing large lists of hostnames"
+homepage: https://github.com/projectdiscovery/dnsx
+license: MIT
+categories: [domain, dns, recon]
+inputs: [domain]
+version_args: ["-version"]
+install:
+  - method: github
+    repo: projectdiscovery/dnsx
+    version: "1.3.1"
+    tag_prefix: v
+    bin: dnsx
+    checksums: "dnsx_{version}_checksums.txt"
+    assets:
+      windows/amd64: "dnsx_{version}_windows_amd64.zip"
+      linux/amd64: "dnsx_{version}_linux_amd64.zip"
+      linux/arm64: "dnsx_{version}_linux_arm64.zip"
+      darwin/amd64: "dnsx_{version}_macOS_amd64.zip"
+      darwin/arm64: "dnsx_{version}_macOS_arm64.zip"

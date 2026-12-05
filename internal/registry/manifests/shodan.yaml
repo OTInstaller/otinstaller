@@ -1,0 +1,15 @@
+name: shodan
+description: "Search Shodan for internet-connected devices, open ports and banners"
+homepage: https://github.com/achillean/shodan-python
+license: MIT
+categories: [search, hosts, network]
+inputs: [ip, query]
+version_args: ["version"]
+notes: Run "ot run shodan init <your key>" once before use.
+install:
+  - method: uv
+    package: shodan
+    version: "1.31.0"
+    bin: shodan
+    # The CLI imports pkg_resources, which newer setuptools no longer ships.
+    with: ["setuptools<81"]

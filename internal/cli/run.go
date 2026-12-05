@@ -1,0 +1,100 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/otinstaller/otinstaller/internal/backend"
+	"github.com/otinstaller/otinstaller/internal/ui"
+)
+
+func (a *app) runCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "run <tool> [args]...",
+		Short: "Run an installed tool",
+		Long: `Run an installed tool. Everything after the tool name is passed to the
+tool unchanged, and ot exits with the tool's exit code.`,
+		Example: `  ot run sherlock johndoe --timeout 5
+  ot run subfinder -d example.com -silent
+  ot run exiftool photo.jpg`,
+		Args:              cobra.MinimumNArgs(1),
+		ValidArgsFunction: a.completeTools(true),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name, rest := strings.ToLower(args[0]), args[1:]
+			if len(rest) > 0 && rest[0] == "--" {
+				rest = rest[1:]
+			}
+			return a.run(cmd, name, rest)
+		},
+	}
+	// Stop parsing ot's flags at the tool name, so `ot run nmap -sV host`
+	// hands -sV to nmap.
+	cmd.Flags().SetInterspersed(false)
+	return cmd
+}
+
+func (a *app) run(cmd *cobra.Command, name string, args []string) error {
+	t, err := a.tool(name)
+	if err != nil {
+		return err
+	}
+	inst := a.st.Get(t.Name)
+	if inst == nil {
+		if !a.yes {
+			if !a.env.Interactive {
+				return fmt.Errorf("%s is not installed. Run `ot install %s` first", t.Name, t.Name)
+			}
+			ok, err := ui.Confirm(fmt.Sprintf("%s is not installed. Install it now?", t.Name))
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errors.New("cancelled")
+			}
+		}
+		if inst, err = a.install(cmd.Context(), t.Name, installOpts{}); err != nil {
+			return err
+		}
+	}
+
+	if t.ActiveScan && !a.st.Acked(t.Name) {
+		info("%s %s sends traffic to its target. Only scan systems you own or have written permission to test.", ui.Warn(), ui.Bold(t.Name))
+		info("  %s", ui.Dim("This notice is shown once per tool."))
+		if err := a.st.Ack(t.Name); err != nil {
+			return err
+		}
+	}
+
+	b, err := backend.For(inst.Method, a.env)
+	if err != nil {
+		return err
+	}
+	c, err := b.Command(inst, args)
+	if err != nil {
+		return err
+	}
+	keys, err := a.toolEnv(t)
+	if err != nil {
+		return err
+	}
+	if len(keys) > 0 {
+		c.Env = append(os.Environ(), keys...)
+	}
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// The child is not tied to ot's context: Ctrl+C reaches it directly
+	// from the terminal, and it gets to shut down and print partial results.
+	err = c.Run()
+	var xe *exec.ExitError
+	if errors.As(err, &xe) {
+		return &exitError{xe.ExitCode()}
+	}
+	if err != nil {
+		return fmt.Errorf("starting %s: %w", t.Name, err)
+	}
+	return nil
+}

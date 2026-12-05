@@ -1,0 +1,31 @@
+name: ipinfo
+description: "Look up geolocation, ASN, carrier and privacy details for IP addresses"
+homepage: https://github.com/ipinfo/cli
+license: Apache-2.0
+categories: [ip, geolocation, network]
+inputs: [ip]
+version_args: ["version"]
+env:
+  - name: IPINFO_TOKEN
+    description: IPinfo access token (optional, raises rate limits)
+install:
+  - method: github
+    repo: ipinfo/cli
+    version: "3.3.4"
+    tag_prefix: ipinfo-
+    bin: ipinfo
+    archive_bin: "ipinfo_{version}_{os}_{arch}"
+    assets:
+      windows/amd64: "ipinfo_{version}_windows_amd64.zip"
+      windows/arm64: "ipinfo_{version}_windows_arm64.zip"
+      linux/amd64: "ipinfo_{version}_linux_amd64.tar.gz"
+      linux/arm64: "ipinfo_{version}_linux_arm64.tar.gz"
+      darwin/amd64: "ipinfo_{version}_darwin_amd64.tar.gz"
+      darwin/arm64: "ipinfo_{version}_darwin_arm64.tar.gz"
+    sha256:
+      windows/amd64: 42f97562f6d0a4014b91e2d5ee7903e3fc1aa3b50b7a3268d9bf484882d1082a
+      windows/arm64: 42d19156d08aef8903c552c6e7253d02ddddb8bcd81193a593d2ac3af2f710da
+      linux/amd64: 3f4983cac632486cd0f1f76aff13f3bef522581b5e063e121a4db8c1f13c974f
+      linux/arm64: 0f4bbcb7e2b9fda17b1c7daccbe9d51c778411e0a1124b7366986ecc4b8f94df
+      darwin/amd64: 0702c316f4e227cbed4478b2c34be02b994a0da5234417806d421ec4ece812fb
+      darwin/arm64: 3b501974351cbc9ab1f48a156cde69d51076df9cd07db94430dac5ee3c241d52

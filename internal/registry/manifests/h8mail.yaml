@@ -1,0 +1,13 @@
+name: h8mail
+description: "Look an email address up in breach and paste services"
+homepage: https://github.com/khast3x/h8mail
+license: BSD-3-Clause
+categories: [email, breach]
+inputs: [email]
+status: unmaintained
+notes: The last release is from 2022.
+install:
+  - method: uv
+    package: h8mail
+    version: "2.5.6"
+    bin: h8mail

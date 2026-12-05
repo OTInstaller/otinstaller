@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://otinstaller.com/docs/
+    about: Install guide, commands and every tool in the registry.

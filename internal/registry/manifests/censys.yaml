@@ -1,0 +1,17 @@
+name: censys
+description: "Search Censys for hosts, certificates and subdomains"
+homepage: https://github.com/censys/censys-python
+license: Apache-2.0
+categories: [search, hosts, certificates]
+inputs: [ip, domain, query]
+version_args: ["--version"]
+env:
+  - name: CENSYS_API_ID
+    description: Censys API ID
+  - name: CENSYS_API_SECRET
+    description: Censys API secret
+install:
+  - method: uv
+    package: censys
+    version: "2.3.0"
+    bin: censys

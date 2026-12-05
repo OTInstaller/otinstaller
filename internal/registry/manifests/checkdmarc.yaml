@@ -1,0 +1,12 @@
+name: checkdmarc
+description: "Check a domain for SPF, DMARC, DNSSEC and mail server configuration"
+homepage: https://github.com/domainaware/checkdmarc
+license: Apache-2.0
+categories: [domain, email, dns]
+inputs: [domain]
+version_args: ["--version"]
+install:
+  - method: uv
+    package: checkdmarc
+    version: "6.0.4"
+    bin: checkdmarc

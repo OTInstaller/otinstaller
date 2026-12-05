@@ -1,0 +1,12 @@
+name: linkook
+description: "Find a username on social sites, then follow links to connected accounts"
+homepage: https://github.com/JackJuly/linkook
+license: MIT
+categories: [username, social]
+inputs: [username]
+version_args: ["--version"]
+install:
+  - method: uv
+    package: linkook
+    version: "1.1.3"
+    bin: linkook

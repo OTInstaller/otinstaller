@@ -1,0 +1,12 @@
+name: twscrape
+description: "Search and collect X (Twitter) posts, profiles and followers"
+homepage: https://github.com/vladkens/twscrape
+license: MIT
+categories: [twitter, social]
+inputs: [username, query]
+notes: Needs one or more X accounts of your own, added with "ot run twscrape add_accounts".
+install:
+  - method: uv
+    package: twscrape
+    version: "0.21.1"
+    bin: twscrape

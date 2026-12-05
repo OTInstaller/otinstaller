@@ -1,0 +1,22 @@
+name: naabu
+description: "Fast port scanner for finding open ports on hosts"
+homepage: https://github.com/projectdiscovery/naabu
+license: MIT
+categories: [network, ports, recon]
+inputs: [ip, domain]
+active_scan: true
+version_args: ["-version"]
+notes: SYN scans need Npcap on Windows and libpcap on Linux and macOS.
+install:
+  - method: github
+    repo: projectdiscovery/naabu
+    version: "2.8.0"
+    tag_prefix: v
+    bin: naabu
+    checksums: "naabu-checksums.txt"
+    assets:
+      windows/amd64: "naabu_{version}_windows_amd64.zip"
+      linux/amd64: "naabu_{version}_linux_amd64.zip"
+      linux/arm64: "naabu_{version}_linux_arm64.zip"
+      darwin/amd64: "naabu_{version}_macOS_amd64.zip"
+      darwin/arm64: "naabu_{version}_macOS_arm64.zip"

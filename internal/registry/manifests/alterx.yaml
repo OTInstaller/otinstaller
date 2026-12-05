@@ -1,0 +1,20 @@
+name: alterx
+description: "Generate likely subdomain names from known ones using patterns"
+homepage: https://github.com/projectdiscovery/alterx
+license: MIT
+categories: [domain, subdomain, wordlist]
+inputs: [domain]
+version_args: ["-version"]
+install:
+  - method: github
+    repo: projectdiscovery/alterx
+    version: "0.1.0"
+    tag_prefix: v
+    bin: alterx
+    checksums: "alterx_{version}_checksums.txt"
+    assets:
+      windows/amd64: "alterx_{version}_windows_amd64.zip"
+      linux/amd64: "alterx_{version}_linux_amd64.zip"
+      linux/arm64: "alterx_{version}_linux_arm64.zip"
+      darwin/amd64: "alterx_{version}_macOS_amd64.zip"
+      darwin/arm64: "alterx_{version}_macOS_arm64.zip"

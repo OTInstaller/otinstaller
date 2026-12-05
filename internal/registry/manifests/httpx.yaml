@@ -1,0 +1,24 @@
+name: httpx
+description: Probe lists of hosts for live web servers, titles, status codes and technologies
+homepage: https://github.com/projectdiscovery/httpx
+license: MIT
+categories: [domain, web, recon]
+inputs: [domain, url, ip]
+active_scan: true
+version_args: ["-version"]
+install:
+  - method: github
+    repo: projectdiscovery/httpx
+    version: "1.13.0"
+    tag_prefix: v
+    bin: httpx
+    checksums: "httpx_{version}_checksums.txt"
+    assets:
+      windows/amd64: "httpx_{version}_windows_amd64.zip"
+      linux/amd64: "httpx_{version}_linux_amd64.zip"
+      linux/arm64: "httpx_{version}_linux_arm64.zip"
+      darwin/amd64: "httpx_{version}_macOS_amd64.zip"
+      darwin/arm64: "httpx_{version}_macOS_arm64.zip"
+env:
+  - name: PDCP_API_KEY
+    description: ProjectDiscovery Cloud Platform key (optional)

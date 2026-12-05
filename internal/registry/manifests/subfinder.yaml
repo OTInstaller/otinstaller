@@ -1,0 +1,28 @@
+name: subfinder
+description: Fast passive subdomain enumeration from dozens of public sources
+homepage: https://github.com/projectdiscovery/subfinder
+license: MIT
+categories: [domain, subdomain, recon]
+inputs: [domain]
+version_args: ["-version"]
+install:
+  - method: github
+    repo: projectdiscovery/subfinder
+    version: "2.17.0"
+    tag_prefix: v
+    bin: subfinder
+    checksums: "subfinder_{version}_checksums.txt"
+    assets:
+      windows/amd64: "subfinder_{version}_windows_amd64.zip"
+      windows/arm64: "subfinder_{version}_windows_arm64.zip"
+      linux/amd64: "subfinder_{version}_linux_amd64.zip"
+      linux/arm64: "subfinder_{version}_linux_arm64.zip"
+      darwin/amd64: "subfinder_{version}_macOS_amd64.zip"
+      darwin/arm64: "subfinder_{version}_macOS_arm64.zip"
+  - method: docker
+    image: projectdiscovery/subfinder
+    version: "2.17.0"
+    tag: "v{version}"
+env:
+  - name: PDCP_API_KEY
+    description: ProjectDiscovery Cloud Platform key (optional)

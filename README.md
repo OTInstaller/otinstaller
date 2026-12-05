@@ -1,0 +1,230 @@
+<img src="assets/icon.svg" width="64" height="64" alt="">
+
+# otinstaller
+
+`ot` is one CLI for open-source OSINT tools. It installs each tool in isolation, keeps it up to date, runs it with your arguments passed straight through, and can run several tools against one target and merge what they find.
+
+```console
+$ ot install sherlock maigret socialscan
+$ ot run sherlock johndoe
+$ ot scan username johndoe
+```
+
+## Install
+
+macOS and Linux:
+
+```console
+curl -fsSL https://otinstaller.com/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```console
+irm https://otinstaller.com/install.ps1 | iex
+```
+
+Both scripts download the build for your platform from otinstaller.com and verify its SHA-256 checksum before installing. `OT_VERSION` picks a version and `OT_INSTALL_DIR` the location.
+
+`ot self-update` moves an installed `ot` to the newest release. It installs a release only if its `checksums.txt` is signed with a key built into the copy of `ot` that is running ([`internal/sign/keys.go`](internal/sign/keys.go)) and the download matches that list; the signature names the version, so the files of an older release cannot be offered as a newer one. Once a day, after a command run in a terminal, `ot` fetches `releases/latest.txt` and says so if a newer version exists. That request is the same from every copy and `OT_NO_UPDATE_CHECK=1` turns it off.
+
+New tool versions do not wait for a release of `ot`. The site also publishes the whole registry as `registry/index.json`, signed with the release key, and `ot` fetches it at the same times (and when `ot mcp` starts). A release uses it in place of its built-in manifests when the signature verifies and the index is newer than the commit the release was built from; a copy built from source never does. `ot registry update` fetches it at once, and `ot update` then moves installed tools to the new pins. How it works is described in [`internal/registry/index.go`](internal/registry/index.go).
+
+With Go 1.27 or newer you can also install from source:
+
+```console
+go install github.com/otinstaller/otinstaller/cmd/ot@latest
+```
+
+or build a checkout of this repository:
+
+```console
+go build -o bin/ot ./cmd/ot      # bin/ot.exe on Windows
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `ot list` | List every tool. `-i` shows only installed ones, `-c <category>` filters. |
+| `ot search <words>` | Find tools by name, category, target kind or description. |
+| `ot info <tool>` | Show a tool's details and how it would be installed here. |
+| `ot install [tool]...` | Install tools. With no names it opens a picker. `--all` installs everything for this platform. |
+| `ot run <tool> [args]` | Run a tool. Everything after the name goes to the tool; `ot` exits with its exit code. |
+| `ot scan <kind> <target>` | Run every tool for a username, email, domain or phone number and merge the results. |
+| `ot case ...` | List, show, export and remove saved scans. |
+| `ot keys ...` | Store API keys and pass each one only to the tools that use it. |
+| `ot update [tool]...` | Move installed tools to the registry's pinned versions. `--latest` uses upstream's newest release; `--check` only reports. |
+| `ot remove <tool>...` | Remove tools. |
+| `ot doctor` | Check the environment and that every installed tool starts. |
+| `ot self-update` | Update `ot` itself to the newest release. `--check` only reports; `--version <v>` installs a named release. |
+| `ot mcp` | Serve the tools to an AI agent over the Model Context Protocol. |
+| `ot telemetry [on\|off]` | See or change what `ot mcp` reports about its own use. |
+| `ot registry update` | Fetch the newest published registry now. |
+| `ot registry check` | For contributors: confirm every download a manifest points to exists. |
+
+`list`, `search`, `info`, `scan` and `case` take `--json`. `ot completion <shell>` prints a completion script that also completes tool, case and key names.
+
+## Scanning a target
+
+```console
+$ ot scan username johndoe
+→ Scanning username johndoe with sherlock, maigret, socialscan
+  ✓ socialscan    2 found      1s
+  ✓ sherlock      124 found    1m0s
+  ✓ maigret       126 found    1m13s
+
+Accounts (208)
+SITE     URL                         FOUND BY           PROFILE
+GitHub   https://github.com/johndoe  maigret, sherlock  John Doe · Berlin
+...
+```
+
+The tools run in parallel. A finding reported by several tools is listed once, with all of them named, and findings confirmed by more than one tool come first.
+
+| Kind | Tools | Finds |
+|---|---|---|
+| `username` | sherlock, maigret, socialscan | profile URLs, plus profile details where a site exposes them |
+| `email` | holehe, socialscan | sites the address is registered on |
+| `domain` | subfinder, theharvester (dnstwist with `--tools`) | subdomains, email addresses, IPs, look-alike domains |
+| `phone` | phoneinfoga | number format and country, prepared web searches |
+
+Useful flags: `--tools a,b` picks the tools, `--timeout 10m` sets the per-tool limit, `--limit 0` prints every row, `--install` installs missing tools without asking.
+
+If a tool fails, times out or changes its output format, the scan says so for that tool and still reports what the others found.
+
+### Cases and reports
+
+```console
+$ ot scan username johndoe --case acme        # save into a case
+$ ot scan domain acme.example --case acme
+$ ot case show acme
+$ ot case export acme -o acme.html            # or .json, .csv
+$ ot scan email jane@acme.example -o jane.html   # one-off report, no case
+```
+
+Cases are JSON files under `~/.ot/cases`; nothing is uploaded. The HTML report is a single self-contained file.
+
+## API keys
+
+Some tools unlock more sources when given an API key in an environment variable.
+
+```console
+$ ot keys list                      # which keys tools can use, and which are set
+$ ot keys set NUMVERIFY_API_KEY     # prompts without echoing; or pipe the value in
+$ ot keys remove NUMVERIFY_API_KEY
+```
+
+`ot` passes a stored key only to tools whose manifest declares it, and a variable already set in your shell wins. Keys are kept in `~/.ot/keys.json`: encrypted for your Windows account with DPAPI on Windows, and in a file readable only by you (mode 0600, not encrypted) on macOS and Linux. Keys are not passed to tools installed with Docker.
+
+## AI agents (MCP)
+
+`ot mcp` is a Model Context Protocol server over stdio. For Claude Code:
+
+```console
+claude mcp add ot -- ot mcp
+```
+
+It offers `list_tools`, `scan` and `run_tool`. Two things are off unless you start it with a flag:
+
+- `--allow-active` lets the agent run tools that send traffic to the target, such as port scanners and crawlers.
+- `--allow-install` adds an `install_tool` tool.
+
+`run_tool` gives the agent each tool's full command line, including options that write files, so treat it like handing the agent a terminal restricted to those tools.
+
+### What ot mcp reports
+
+`ot mcp` reports how it is used, so that we can see which of its tools are worth improving and which fail: the MCP tool that was called, how long it took, whether it failed, the kind of a scan, the registry name of a tool that was run, the agent's name, and the version and system of `ot`. A report never holds a target, an argument, any output or an error message, and it carries a random id that lasts one conversation and is stored nowhere. Reports go to otinstaller.com, not to a third party's address. No other command reports anything; the daily look-up of the newest version, described under Install, sends nothing about the copy of `ot` that makes it.
+
+```console
+$ ot telemetry          # whether reports are on, and exactly what one looks like
+$ ot telemetry off      # turn them off; OT_TELEMETRY=off or DO_NOT_TRACK=1 does the same
+```
+
+The code is [`internal/telemetry`](internal/telemetry) and `observeMCP` in [`internal/cli/telemetry.go`](internal/cli/telemetry.go). <https://otinstaller.com/privacy/> says the same for users.
+
+## How tools are installed
+
+Everything lives under `~/.ot` (override with `OT_HOME`).
+
+- **GitHub release:** `ot` downloads the prebuilt binary for your platform and checks its SHA-256 against a hash pinned in the manifest or, failing that, the checksum list published with the release. A mismatch or a missing checksum installs nothing.
+- **uv:** Python tools each get their own virtual environment under `~/.ot/uv`, separate from your system Python and your own `uv` tools. If `uv` is not on your `PATH`, `ot` installs its own copy first.
+- **Python source:** a few tools, such as spiderfoot and recon-ng, are published only as source code. `ot` downloads the pinned tag's source archive, checks it against a SHA-256 recorded in the manifest, and gives it its own virtual environment under `~/.ot/tools`.
+- **System package:** `ot` uses a tool that is already on your `PATH`. Otherwise it shows the `winget`, `brew`, `apt`, ... command and asks before running it. `ot remove` never uninstalls a system package.
+- **Docker:** a fallback for platforms with no native build, chosen with `--method docker`.
+
+A checksum from the release itself catches a corrupted or swapped download, not a release that was malicious when upstream published it. Python packages are pinned by version only.
+
+Installed tools also get a launcher in `~/.ot/bin`. Add that directory to your `PATH` to call tools by their own name.
+
+Tools that send traffic to their target print a one-time reminder to scan only systems you are allowed to test.
+
+## Tools
+
+66 tools. `ot list` has the full table; `ot search <word>` narrows it.
+
+| For | Tools |
+|---|---|
+| Usernames | sherlock, maigret, socialscan, nexfil, linkook, user-scanner, masto, naminter |
+| Email | holehe, ghunt, h8mail, checkdmarc, crosslinked |
+| Phone numbers | phoneinfoga, ignorant |
+| Subdomains and DNS | subfinder, amass, findomain, sublist3r, knockpy, chaos, dnsx, alterx, fierce, gobuster, dnstwist, theharvester, bbot |
+| Recon frameworks | spiderfoot, recon-ng |
+| Web | httpx, katana, cariddi, gau, webanalyze, wafw00f, gowitness, waybackpy, httrack, archivebox |
+| Networks and hosts | nmap, naabu, masscan, zmap, tlsx, asnmap, cdncheck, mapcidr, ipinfo, whois, shodan, censys, uncover |
+| Social platforms | instaloader, toutatis, twscrape, telepathy |
+| Secrets and cloud | gitleaks, trufflehog, s3scanner |
+| Files and media | exiftool, xeuledoc, yt-dlp, gallery-dl |
+| Dark web | onionsearch, torbot |
+
+naminter, masscan, zmap and archivebox are not available on Windows, and bbot is available on Linux only: one of the libraries it needs publishes no macOS build yet.
+
+## Adding a tool
+
+A tool is one YAML manifest. The built-in ones are in [`internal/registry/manifests`](internal/registry/manifests); a file in `~/.ot/registry/` adds a tool or overrides a built-in one without rebuilding. [CONTRIBUTING.md](CONTRIBUTING.md) documents every field.
+
+```yaml
+name: subfinder
+description: Fast passive subdomain enumeration from dozens of public sources
+homepage: https://github.com/projectdiscovery/subfinder
+license: MIT
+categories: [domain, subdomain, recon]
+inputs: [domain]
+version_args: ["-version"]        # used by `ot doctor`
+install:                          # in order of preference
+  - method: github
+    repo: projectdiscovery/subfinder
+    version: "2.17.0"
+    tag_prefix: v
+    bin: subfinder
+    checksums: "subfinder_{version}_checksums.txt"
+    assets:
+      windows/amd64: "subfinder_{version}_windows_amd64.zip"
+      linux/amd64: "subfinder_{version}_linux_amd64.zip"
+      darwin/arm64: "subfinder_{version}_macOS_arm64.zip"
+```
+
+## Development
+
+```console
+go test ./...
+go vet ./...
+```
+
+Every tool is pinned to a version. `go run ./tools/pins` lists the pins that are behind upstream's newest release and `-write` moves them, keeping each manifest's layout and replacing a pinned SHA-256 with the hash of the new download. [`pins.yml`](.github/workflows/pins.yml) does this every Monday and opens one pull request; the install test runs on its branch. Opening the pull request needs the repository setting "Allow GitHub Actions to create and approve pull requests".
+
+Go dependencies are deliberately few: `cobra` for the command line, `yaml.v3` for manifests, and `golang.org/x/term` and `x/sys` for the terminal and Windows key encryption. The interactive picker, MCP server, exporters and release tooling use only the standard library.
+
+## Releases
+
+Releases are built with [`tools/release`](tools/release), which makes the six platform builds, `checksums.txt` and its signature, plus Scoop, Homebrew and winget manifests in `dist/packaging` (not published anywhere yet). The maintainers sign them with the release key and publish them, together with the website and the signed registry index, at otinstaller.com. [`tools/sitedata`](tools/sitedata) prepares what the site is built from; the site itself is kept in a separate repository.
+
+Pushing a tag such as `v0.6.0` also runs [`release.yml`](.github/workflows/release.yml), which builds that version again and keeps the files on a GitHub release in this repository as a record. Its archives are a separate build, so their checksums differ from the ones on otinstaller.com; install from otinstaller.com or with `ot self-update`.
+
+## Contributing
+
+Tool manifests, scan adapters, bug reports and fixes are welcome; [CONTRIBUTING.md](CONTRIBUTING.md) explains how. Please read the [code of conduct](CODE_OF_CONDUCT.md), and report security problems privately as described in [SECURITY.md](SECURITY.md), not in an issue.
+
+## Licence
+
+Apache License 2.0; see [LICENSE](LICENSE). The tools `ot` installs are separate projects with their own licences.

@@ -1,0 +1,11 @@
+name: nexfil
+description: "Find profiles for a username across several hundred sites"
+homepage: https://github.com/thewhiteh4t/nexfil
+license: MIT
+categories: [username, social]
+inputs: [username]
+install:
+  - method: uv
+    package: nexfil
+    version: "1.0.6"
+    bin: nexfil

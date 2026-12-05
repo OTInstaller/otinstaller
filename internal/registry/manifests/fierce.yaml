@@ -1,0 +1,12 @@
+name: fierce
+description: "DNS reconnaissance for locating hosts and non-contiguous IP space of a domain"
+homepage: https://github.com/mschwager/fierce
+license: GPL-3.0
+categories: [domain, dns, recon]
+inputs: [domain]
+active_scan: true
+install:
+  - method: uv
+    package: fierce
+    version: "1.6.0"
+    bin: fierce

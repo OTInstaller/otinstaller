@@ -1,0 +1,17 @@
+name: zmap
+description: "Single-packet network scanner for surveying a port across large IP ranges"
+homepage: https://github.com/zmap/zmap
+license: Apache-2.0
+categories: [network, ports]
+inputs: [ip]
+active_scan: true
+version_args: ["--version"]
+notes: Needs root, or the raw-socket capability, to send packets.
+install:
+  - method: system
+    bin: zmap
+    packages:
+      brew: zmap
+      apt: zmap
+      dnf: zmap
+      pacman: zmap

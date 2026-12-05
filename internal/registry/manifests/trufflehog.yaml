@@ -1,0 +1,25 @@
+name: trufflehog
+description: Find and verify leaked credentials in git history, files, buckets and more
+homepage: https://github.com/trufflesecurity/trufflehog
+license: AGPL-3.0
+categories: [secrets, code]
+inputs: [repository, directory, url]
+version_args: ["--version"]
+install:
+  - method: github
+    repo: trufflesecurity/trufflehog
+    version: "3.100.1"
+    tag_prefix: v
+    bin: trufflehog
+    checksums: "trufflehog_{version}_checksums.txt"
+    assets:
+      windows/amd64: "trufflehog_{version}_windows_amd64.tar.gz"
+      windows/arm64: "trufflehog_{version}_windows_arm64.tar.gz"
+      linux/amd64: "trufflehog_{version}_linux_amd64.tar.gz"
+      linux/arm64: "trufflehog_{version}_linux_arm64.tar.gz"
+      darwin/amd64: "trufflehog_{version}_darwin_amd64.tar.gz"
+      darwin/arm64: "trufflehog_{version}_darwin_arm64.tar.gz"
+  - method: docker
+    image: trufflesecurity/trufflehog
+    version: "3.100.1"
+    run_args: ["-v", "{cwd}:/pwd", "-w", "/pwd"]

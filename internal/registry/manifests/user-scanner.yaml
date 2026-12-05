@@ -1,0 +1,12 @@
+name: user-scanner
+description: "Check usernames and emails across social, developer and community platforms"
+homepage: https://github.com/kaifcodec/user-scanner
+license: MIT
+categories: [username, email, social]
+inputs: [username, email]
+version_args: ["--version"]
+install:
+  - method: uv
+    package: user-scanner
+    version: "1.5.2.6"
+    bin: user-scanner

@@ -1,0 +1,12 @@
+name: gallery-dl
+description: "Download image galleries and their metadata from social and hosting sites"
+homepage: https://github.com/mikf/gallery-dl
+license: GPL-2.0
+categories: [media, image, archive]
+inputs: [url]
+version_args: ["--version"]
+install:
+  - method: uv
+    package: gallery-dl
+    version: "1.32.21"
+    bin: gallery-dl

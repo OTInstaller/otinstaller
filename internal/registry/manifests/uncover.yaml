@@ -1,0 +1,27 @@
+name: uncover
+description: "Query Shodan, Censys, FOFA and other search engines for exposed hosts"
+homepage: https://github.com/projectdiscovery/uncover
+license: MIT
+categories: [search, hosts, recon]
+inputs: [query]
+version_args: ["-version"]
+env:
+  - name: SHODAN_API_KEY
+    description: Shodan key, enables the shodan engine
+  - name: CENSYS_API_ID
+    description: Censys API ID, enables the censys engine
+  - name: CENSYS_API_SECRET
+    description: Censys API secret, used with CENSYS_API_ID
+install:
+  - method: github
+    repo: projectdiscovery/uncover
+    version: "1.2.1"
+    tag_prefix: v
+    bin: uncover
+    checksums: "uncover_{version}_checksums.txt"
+    assets:
+      windows/amd64: "uncover_{version}_windows_amd64.zip"
+      linux/amd64: "uncover_{version}_linux_amd64.zip"
+      linux/arm64: "uncover_{version}_linux_arm64.zip"
+      darwin/amd64: "uncover_{version}_macOS_amd64.zip"
+      darwin/arm64: "uncover_{version}_macOS_arm64.zip"

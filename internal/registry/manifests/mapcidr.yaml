@@ -1,0 +1,20 @@
+name: mapcidr
+description: "Expand, slice and aggregate CIDR ranges and IP lists"
+homepage: https://github.com/projectdiscovery/mapcidr
+license: MIT
+categories: [network, utility]
+inputs: [ip]
+version_args: ["-version"]
+install:
+  - method: github
+    repo: projectdiscovery/mapcidr
+    version: "1.1.97"
+    tag_prefix: v
+    bin: mapcidr
+    checksums: "mapcidr_{version}_checksums.txt"
+    assets:
+      windows/amd64: "mapcidr_{version}_windows_amd64.zip"
+      linux/amd64: "mapcidr_{version}_linux_amd64.zip"
+      linux/arm64: "mapcidr_{version}_linux_arm64.zip"
+      darwin/amd64: "mapcidr_{version}_macOS_amd64.zip"
+      darwin/arm64: "mapcidr_{version}_macOS_arm64.zip"

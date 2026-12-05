@@ -1,0 +1,28 @@
+name: gowitness
+description: "Screenshot websites in bulk with headless Chrome and browse the results"
+homepage: https://github.com/sensepost/gowitness
+license: GPL-3.0
+categories: [web, screenshot]
+inputs: [url]
+active_scan: true
+version_args: ["version"]
+notes: Needs Chrome or Chromium installed.
+install:
+  - method: github
+    repo: sensepost/gowitness
+    version: "3.2.2"
+    bin: gowitness
+    assets:
+      windows/amd64: "gowitness-{version}-windows-amd64.exe"
+      windows/arm64: "gowitness-{version}-windows-arm64.exe"
+      linux/amd64: "gowitness-{version}-linux-amd64"
+      linux/arm64: "gowitness-{version}-linux-arm64"
+      darwin/amd64: "gowitness-{version}-darwin-amd64"
+      darwin/arm64: "gowitness-{version}-darwin-arm64"
+    sha256:
+      windows/amd64: 081edf246f12964b9e449698a1746642f61244710b24ca5d0df9edf1e1102d5b
+      windows/arm64: b67168766447c9f67ec2205449275d88f6e16f547d16b444c80c49eaa392e0f0
+      linux/amd64: 063ac21063ec96992a9bd7216bf05b3e96afa01a05e1a908490a2b42f573a12a
+      linux/arm64: 207f4abd2e6129f601346e44a3768e0549dd39a4498ee8602b1774b1a100c477
+      darwin/amd64: c0edefd545c27b0bf187f7c72165e9cd7a829a7145cfd5a9c2a03ad18ab8540c
+      darwin/arm64: 493652e8c19698284d3b91107147f76b3c8b68fdf455ade9b5684aa5b88246b1

@@ -1,0 +1,13 @@
+name: xeuledoc
+description: "Read the owner and metadata of a public Google Docs, Sheets or Drive link"
+homepage: https://github.com/Malfrats/xeuledoc
+license: GPL-3.0
+categories: [google, document]
+inputs: [url]
+status: unmaintained
+notes: The last release is from 2021.
+install:
+  - method: uv
+    package: xeuledoc
+    version: "2.1"
+    bin: xeuledoc

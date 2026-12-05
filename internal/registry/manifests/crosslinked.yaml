@@ -1,0 +1,11 @@
+name: crosslinked
+description: "Build a list of employee names and email addresses for a company from search engines"
+homepage: https://github.com/m8sec/CrossLinked
+license: GPL-3.0
+categories: [linkedin, email, people]
+inputs: [company]
+install:
+  - method: uv
+    package: crosslinked
+    version: "0.3.0"
+    bin: crosslinked

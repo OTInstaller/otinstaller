@@ -1,0 +1,13 @@
+name: naminter
+description: "Check a username against the WhatsMyName site list"
+homepage: https://github.com/3xp0rt/naminter
+license: MIT
+categories: [username, social]
+inputs: [username]
+install:
+  - method: uv
+    package: naminter
+    version: "1.0.9"
+    bin: naminter
+    # A dependency (uvloop) does not build on Windows.
+    platforms: [linux, darwin]

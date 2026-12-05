@@ -1,0 +1,14 @@
+name: ghunt
+description: Investigate Google accounts from an email, Gaia ID or Drive link
+homepage: https://github.com/mxrch/GHunt
+license: AGPL-3.0
+categories: [email, google, people]
+inputs: [email]
+notes: Needs a one-time "ot run ghunt login" with a Google session before use.
+install:
+  - method: uv
+    package: ghunt
+    version: "2.3.4"
+    bin: ghunt
+    # 2.3.4 pins pillow 10.4.0, which has no prebuilt wheel for Python 3.14.
+    python: "3.12"

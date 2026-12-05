@@ -1,0 +1,18 @@
+name: httrack
+description: "Copy a website to disk for offline review and evidence"
+homepage: https://www.httrack.com
+license: GPL-3.0
+categories: [web, archive]
+inputs: [url]
+active_scan: true
+version_args: ["--version"]
+install:
+  - method: system
+    bin: httrack
+    # The Windows installer does not add itself to PATH.
+    dirs: ['${ProgramFiles}\WinHTTrack']
+    packages:
+      choco: httrack
+      brew: httrack
+      apt: httrack
+      dnf: httrack

@@ -1,0 +1,12 @@
+name: socialscan
+description: Check whether a username or email is taken on major platforms, with high accuracy
+homepage: https://github.com/iojw/socialscan
+license: MPL-2.0
+categories: [username, email, social]
+inputs: [username, email]
+version_args: ["--version"]
+install:
+  - method: uv
+    package: socialscan
+    version: "2.0.1"
+    bin: socialscan

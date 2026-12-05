@@ -1,0 +1,12 @@
+name: telepathy
+description: "Investigate Telegram chats, members and message activity"
+homepage: https://github.com/proseltd/Telepathy-Community
+license: MIT
+categories: [telegram, social]
+inputs: [username]
+notes: Needs your own Telegram API ID and hash on first run.
+install:
+  - method: uv
+    package: telepathy
+    version: "2.3.4"
+    bin: telepathy

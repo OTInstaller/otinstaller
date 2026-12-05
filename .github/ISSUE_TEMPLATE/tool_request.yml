@@ -1,0 +1,27 @@
+name: Tool request
+description: Suggest an OSINT tool for the registry
+labels: [tool request]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A tool is one YAML manifest, and a pull request that adds it is even better: see CONTRIBUTING.md.
+        Tools must be open source, useful for collecting or analysing public information, and installable without a manual build.
+  - type: input
+    id: repo
+    attributes:
+      label: Project URL
+    validations:
+      required: true
+  - type: input
+    id: license
+    attributes:
+      label: Licence
+      description: The SPDX id, such as MIT or GPL-3.0.
+  - type: textarea
+    id: why
+    attributes:
+      label: What it finds
+      description: What the tool is for, and how it is distributed (release binaries, PyPI, a package manager).
+    validations:
+      required: true

@@ -1,0 +1,22 @@
+name: katana
+description: "Web crawler that maps the pages, endpoints and JavaScript files of a site"
+homepage: https://github.com/projectdiscovery/katana
+license: MIT
+categories: [web, crawler, recon]
+inputs: [url, domain]
+active_scan: true
+version_args: ["-version"]
+install:
+  - method: github
+    repo: projectdiscovery/katana
+    version: "1.9.0"
+    tag_prefix: v
+    bin: katana
+    checksums: "katana-{version}-checksums.txt"
+    assets:
+      windows/amd64: "katana_{version}_windows_amd64.zip"
+      windows/arm64: "katana_{version}_windows_arm64.zip"
+      linux/amd64: "katana_{version}_linux_amd64.zip"
+      linux/arm64: "katana_{version}_linux_arm64.zip"
+      darwin/amd64: "katana_{version}_macOS_amd64.zip"
+      darwin/arm64: "katana_{version}_macOS_arm64.zip"

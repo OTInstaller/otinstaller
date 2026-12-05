@@ -1,0 +1,24 @@
+name: findomain
+description: "Fast subdomain enumeration from certificate transparency logs and APIs"
+homepage: https://github.com/Findomain/Findomain
+license: GPL-3.0
+categories: [domain, subdomain]
+inputs: [domain]
+version_args: ["--version"]
+install:
+  - method: github
+    repo: Findomain/Findomain
+    version: "11.0.0"
+    bin: findomain
+    assets:
+      windows/amd64: "findomain-windows.zip"
+      linux/amd64: "findomain-linux.zip"
+      linux/arm64: "findomain-aarch64.zip"
+      darwin/amd64: "findomain-osx-x86_64.zip"
+      darwin/arm64: "findomain-osx-arm64.zip"
+    sha256:
+      windows/amd64: 7a4815671e16727844f0c3beeba36f042abe1fe4217d8e00920080b0acabf169
+      linux/amd64: 67763aef09f74a7cc83e088203ccecb2112d0545535dd753bdee0fe406e765b7
+      linux/arm64: c42f6287e03fc6a1646871cbc40b08349d43a214881da8d176a30fcbabd9a2f6
+      darwin/amd64: efdc8b58e13f30fca7e61495f6fda5e19b6beaaef23666a7fd311042c150bdd3
+      darwin/arm64: e526fde326198278db71d92513ef98a96cd0220baa5c50422a316e8451bdc9d7

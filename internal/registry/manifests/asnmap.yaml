@@ -1,0 +1,23 @@
+name: asnmap
+description: "Map an organisation, domain or IP to its ASNs and network ranges"
+homepage: https://github.com/projectdiscovery/asnmap
+license: MIT
+categories: [network, asn, recon]
+inputs: [domain, ip]
+version_args: ["-version"]
+env:
+  - name: PDCP_API_KEY
+    description: ProjectDiscovery Cloud Platform key
+install:
+  - method: github
+    repo: projectdiscovery/asnmap
+    version: "1.2.0"
+    tag_prefix: v
+    bin: asnmap
+    checksums: "asnmap_{version}_checksums.txt"
+    assets:
+      windows/amd64: "asnmap_{version}_windows_amd64.zip"
+      linux/amd64: "asnmap_{version}_linux_amd64.zip"
+      linux/arm64: "asnmap_{version}_linux_arm64.zip"
+      darwin/amd64: "asnmap_{version}_macOS_amd64.zip"
+      darwin/arm64: "asnmap_{version}_macOS_arm64.zip"

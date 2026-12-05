@@ -1,0 +1,23 @@
+name: chaos
+description: "Query the ProjectDiscovery Chaos dataset of known subdomains"
+homepage: https://github.com/projectdiscovery/chaos-client
+license: MIT
+categories: [domain, subdomain]
+inputs: [domain]
+version_args: ["-version"]
+env:
+  - name: PDCP_API_KEY
+    description: ProjectDiscovery Cloud Platform key
+install:
+  - method: github
+    repo: projectdiscovery/chaos-client
+    version: "0.5.2"
+    tag_prefix: v
+    bin: chaos-client
+    checksums: "chaos-client_{version}_checksums.txt"
+    assets:
+      windows/amd64: "chaos-client_{version}_windows_amd64.zip"
+      linux/amd64: "chaos-client_{version}_linux_amd64.zip"
+      linux/arm64: "chaos-client_{version}_linux_arm64.zip"
+      darwin/amd64: "chaos-client_{version}_macOS_amd64.zip"
+      darwin/arm64: "chaos-client_{version}_macOS_arm64.zip"

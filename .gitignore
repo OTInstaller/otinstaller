@@ -1,0 +1,5 @@
+/bin/
+/dist/
+/.agents/
+/.claude/skills/
+/skills-lock.json

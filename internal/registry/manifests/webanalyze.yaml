@@ -1,0 +1,21 @@
+name: webanalyze
+description: "Detect the technologies a website runs, using the Wappalyzer fingerprints"
+homepage: https://github.com/rverton/webanalyze
+license: MIT
+categories: [web, technology]
+inputs: [url]
+active_scan: true
+install:
+  - method: github
+    repo: rverton/webanalyze
+    version: "0.4.6"
+    tag_prefix: v
+    bin: webanalyze
+    checksums: "webanalyze_{version}_checksums.txt"
+    assets:
+      windows/amd64: "webanalyze_Windows_x86_64.zip"
+      windows/arm64: "webanalyze_Windows_arm64.zip"
+      linux/amd64: "webanalyze_Linux_x86_64.tar.gz"
+      linux/arm64: "webanalyze_Linux_arm64.tar.gz"
+      darwin/amd64: "webanalyze_Darwin_x86_64.tar.gz"
+      darwin/arm64: "webanalyze_Darwin_arm64.tar.gz"

@@ -1,0 +1,13 @@
+name: sublist3r
+description: "Enumerate subdomains using search engines and public DNS datasets"
+homepage: https://github.com/aboul3la/Sublist3r
+license: GPL-2.0
+categories: [domain, subdomain]
+inputs: [domain]
+status: unmaintained
+notes: The last release is from 2020.
+install:
+  - method: uv
+    package: sublist3r
+    version: "1.0"
+    bin: sublist3r

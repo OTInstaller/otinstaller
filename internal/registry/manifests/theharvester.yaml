@@ -1,0 +1,13 @@
+name: theharvester
+description: Collect emails, subdomains, hosts and employee names for a domain from public sources
+homepage: https://github.com/laramies/theHarvester
+license: GPL-2.0
+categories: [domain, email, recon]
+inputs: [domain]
+install:
+  - method: uv
+    package: theharvester
+    repo: laramies/theHarvester
+    spec: "git+https://github.com/laramies/theHarvester@{version}"
+    version: "4.11.1"
+    bin: theHarvester

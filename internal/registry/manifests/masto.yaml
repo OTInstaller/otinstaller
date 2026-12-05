@@ -1,0 +1,11 @@
+name: masto
+description: "Find Mastodon accounts by username across instances and read their details"
+homepage: https://github.com/C3n7ral051nt4g3ncy/Masto
+license: MIT
+categories: [mastodon, social, username]
+inputs: [username]
+install:
+  - method: uv
+    package: masto
+    version: "2.0.6"
+    bin: masto

@@ -1,0 +1,14 @@
+name: waybackpy
+description: "Query and save pages in the Internet Archive Wayback Machine"
+homepage: https://github.com/akamhy/waybackpy
+license: MIT
+categories: [archive, url]
+inputs: [url]
+status: unmaintained
+version_args: ["--version"]
+notes: The last release is from 2022.
+install:
+  - method: uv
+    package: waybackpy
+    version: "3.0.6"
+    bin: waybackpy

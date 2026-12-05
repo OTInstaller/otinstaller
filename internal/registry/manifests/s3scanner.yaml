@@ -1,0 +1,22 @@
+name: s3scanner
+description: "Find open S3-compatible storage buckets and list their contents"
+homepage: https://github.com/sa7mon/S3Scanner
+license: MIT
+categories: [cloud, buckets]
+inputs: [bucket]
+active_scan: true
+version_args: ["-version"]
+install:
+  - method: github
+    repo: sa7mon/S3Scanner
+    version: "3.1.1"
+    tag_prefix: v
+    bin: s3scanner
+    checksums: "checksums.txt"
+    assets:
+      windows/amd64: "S3Scanner_Windows_x86_64.zip"
+      windows/arm64: "S3Scanner_Windows_arm64.zip"
+      linux/amd64: "S3Scanner_Linux_x86_64.tar.gz"
+      linux/arm64: "S3Scanner_Linux_arm64.tar.gz"
+      darwin/amd64: "S3Scanner_Darwin_x86_64.tar.gz"
+      darwin/arm64: "S3Scanner_Darwin_arm64.tar.gz"

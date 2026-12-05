@@ -1,0 +1,18 @@
+name: masscan
+description: "Internet-scale TCP port scanner"
+homepage: https://github.com/robertdavidgraham/masscan
+license: AGPL-3.0
+categories: [network, ports]
+inputs: [ip]
+active_scan: true
+version_args: ["--version"]
+version_exit: 1 # masscan prints its version and exits 1
+install:
+  - method: system
+    bin: masscan
+    packages:
+      brew: masscan
+      apt: masscan
+      dnf: masscan
+      pacman: masscan
+      apk: masscan

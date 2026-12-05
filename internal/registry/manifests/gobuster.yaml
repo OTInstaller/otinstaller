@@ -1,0 +1,22 @@
+name: gobuster
+description: "Brute-force DNS subdomains, virtual hosts, web paths and cloud buckets"
+homepage: https://github.com/OJ/gobuster
+license: Apache-2.0
+categories: [dns, web, bruteforce]
+inputs: [domain, url]
+active_scan: true
+version_args: ["--version"]
+install:
+  - method: github
+    repo: OJ/gobuster
+    version: "3.8.2"
+    tag_prefix: v
+    bin: gobuster
+    checksums: "gobuster_{version}_checksums.txt"
+    assets:
+      windows/amd64: "gobuster_Windows_x86_64.zip"
+      windows/arm64: "gobuster_Windows_arm64.zip"
+      linux/amd64: "gobuster_Linux_x86_64.tar.gz"
+      linux/arm64: "gobuster_Linux_arm64.tar.gz"
+      darwin/amd64: "gobuster_Darwin_x86_64.tar.gz"
+      darwin/arm64: "gobuster_Darwin_arm64.tar.gz"

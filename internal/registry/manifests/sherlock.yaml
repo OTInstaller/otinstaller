@@ -1,0 +1,12 @@
+name: sherlock
+description: Find accounts with a given username across 400+ social networks
+homepage: https://github.com/sherlock-project/sherlock
+license: MIT
+categories: [username, social, people]
+inputs: [username]
+version_args: ["--version"]
+install:
+  - method: uv
+    package: sherlock-project
+    version: "0.16.2"
+    bin: sherlock

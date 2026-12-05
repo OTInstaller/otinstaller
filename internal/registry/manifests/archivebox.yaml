@@ -1,0 +1,15 @@
+name: archivebox
+description: "Self-hosted web archive: save pages, media and metadata from URLs as evidence that outlives the source"
+homepage: https://github.com/ArchiveBox/ArchiveBox
+license: MIT
+categories: [archive, web, evidence]
+inputs: [url]
+version_args: ["version"]
+notes: "Create an archive folder first: run \"ot run archivebox init\" inside an empty directory. Some extractors need Chrome, wget or yt-dlp."
+install:
+  - method: uv
+    package: archivebox
+    version: "0.9.77"
+    bin: archivebox
+    # Upstream supports Linux and macOS; on Windows it runs in Docker or WSL.
+    platforms: [linux, darwin]

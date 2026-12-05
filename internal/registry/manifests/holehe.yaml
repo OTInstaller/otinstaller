@@ -1,0 +1,11 @@
+name: holehe
+description: Check which sites an email address is registered on, without alerting the owner
+homepage: https://github.com/megadose/holehe
+license: GPL-3.0
+categories: [email, people]
+inputs: [email]
+install:
+  - method: uv
+    package: holehe
+    version: "1.61"
+    bin: holehe

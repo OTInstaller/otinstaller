@@ -1,0 +1,19 @@
+name: recon-ng
+description: "Modular reconnaissance framework with a console like Metasploit's, for web-based OSINT"
+homepage: https://github.com/lanmaster53/recon-ng
+license: GPL-3.0
+categories: [recon, framework, domain, people]
+inputs: [domain, company, username]
+version_args: ["--version"]
+notes: "Modules are installed from inside the console with \"marketplace install\". recon-ng reports anonymous usage to its author unless started with --no-analytics."
+install:
+  - method: source
+    repo: lanmaster53/recon-ng
+    version: "5.1.2"
+    tag_prefix: v
+    bin: recon-ng
+    entry: recon-ng
+    requirements: REQUIREMENTS
+    # 5.1.2 imports the imp module, which Python 3.12 removed.
+    python: "3.11"
+    source_sha256: 18d05030b994c9b37f624628251d3376d590f3d1eec155f67aca88fa5f3490cc

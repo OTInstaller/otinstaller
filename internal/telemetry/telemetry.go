@@ -1,0 +1,268 @@
+// Package telemetry reports how ot's MCP server is used: which of its tools
+// an agent called, how long the call took and whether it failed.
+//
+// A report never holds a target, an argument, any output or an error message.
+// It is sent to ot's own site, not to an analytics service, and carries a
+// random id that lasts for one conversation and is stored nowhere. Only
+// `ot mcp` reports anything; every other command is silent.
+//
+// Reports are on by default and can be turned off with `ot telemetry off`,
+// OT_TELEMETRY=off or DO_NOT_TRACK=1. https://otinstaller.com/privacy/ says
+// the same in full.
+package telemetry
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+// DefaultURL is where reports go. OT_TELEMETRY_URL overrides it.
+const DefaultURL = "https://otinstaller.com/v1/telemetry"
+
+// sessionIdle is how long a server may sit unused before the next call counts
+// as a new conversation: one `ot mcp` process can serve many chats.
+const sessionIdle = 30 * time.Minute
+
+// Report is one message to the site. The fields here are all there is.
+type Report struct {
+	V             int    `json:"v"`
+	Event         string `json:"event"` // "initialize", "tools_list" or "tool_call"
+	Session       string `json:"session"`
+	TS            string `json:"ts"`
+	OTVersion     string `json:"ot_version,omitempty"`
+	OS            string `json:"os"`
+	Arch          string `json:"arch"`
+	ClientName    string `json:"client_name,omitempty"`
+	ClientVersion string `json:"client_version,omitempty"`
+	Protocol      string `json:"protocol,omitempty"`
+	Tool          string `json:"tool,omitempty"`
+	DurationMS    int64  `json:"duration_ms,omitempty"`
+	IsError       bool   `json:"is_error,omitempty"`
+	ErrorType     string `json:"error_type,omitempty"`
+	ScanKind      string `json:"scan_kind,omitempty"`
+	OSINTTool     string `json:"osint_tool,omitempty"`
+}
+
+// settings is the file ot keeps under its home directory.
+type settings struct {
+	// Enabled is nil until the user chooses.
+	Enabled *bool `json:"enabled,omitempty"`
+	// Noticed records that `ot mcp` has said once that it reports usage.
+	Noticed bool `json:"noticed,omitempty"`
+}
+
+func readSettings(path string) settings {
+	var s settings
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return s
+	}
+	json.Unmarshal(data, &s)
+	return s
+}
+
+func writeSettings(path string, s settings) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0o644)
+}
+
+// SetEnabled records the user's choice in the settings file.
+func SetEnabled(path string, on bool) error {
+	s := readSettings(path)
+	s.Enabled = &on
+	return writeSettings(path, s)
+}
+
+// Status says whether reports are sent and, if not, why. The environment
+// wins over the settings file, so a variable set for one run is enough.
+func Status(path, version string) (on bool, reason string) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("OT_TELEMETRY"))) {
+	case "0", "off", "false", "no":
+		return false, "OT_TELEMETRY is set to off"
+	}
+	if v := strings.TrimSpace(os.Getenv("DO_NOT_TRACK")); v != "" && v != "0" {
+		return false, "DO_NOT_TRACK is set"
+	}
+	if s := readSettings(path); s.Enabled != nil && !*s.Enabled {
+		return false, "turned off with `ot telemetry off`"
+	}
+	// A build without a version is someone working on ot, not using it.
+	if (version == "" || version == "dev") && os.Getenv("OT_TELEMETRY_URL") == "" {
+		return false, "this is a development build"
+	}
+	return true, ""
+}
+
+// URL is where reports are sent.
+func URL() string {
+	if v := os.Getenv("OT_TELEMETRY_URL"); v != "" {
+		return v
+	}
+	return DefaultURL
+}
+
+// FirstNotice reports whether the one-time notice is still owed, and records
+// that it has now been given.
+func FirstNotice(path string) bool {
+	s := readSettings(path)
+	if s.Noticed {
+		return false
+	}
+	s.Noticed = true
+	// If the file cannot be written the notice is simply shown again next time.
+	writeSettings(path, s)
+	return true
+}
+
+// Client sends reports in the background. A nil Client sends nothing, so
+// callers need not check whether reporting is on.
+type Client struct {
+	url     string
+	version string
+	http    *http.Client
+
+	mu       sync.Mutex
+	session  string
+	lastUsed time.Time
+	client   [3]string // name, version and protocol from the handshake
+	wg       sync.WaitGroup
+}
+
+// New returns a client, or nil when reports are off.
+func New(settingsPath, version string) *Client {
+	if on, _ := Status(settingsPath, version); !on {
+		return nil
+	}
+	return &Client{url: URL(), version: version, http: &http.Client{Timeout: 4 * time.Second}}
+}
+
+// SetClient remembers what the agent said about itself in the handshake, and
+// starts a new conversation.
+func (c *Client) SetClient(name, version, protocol string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.client = [3]string{clip(name, 80), clip(version, 40), clip(protocol, 20)}
+	c.session = ""
+	c.mu.Unlock()
+}
+
+// Send fills in the fields every report shares and posts it without waiting.
+// A report that cannot be delivered is dropped: reporting must never slow a
+// tool call down or make one fail.
+func (c *Client) Send(r Report, started time.Time) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.session == "" || time.Since(c.lastUsed) >= sessionIdle {
+		c.session = "ses_" + uuidv7(started)
+	}
+	c.lastUsed = time.Now()
+	r.V, r.Session = 1, c.session
+	r.ClientName, r.ClientVersion, r.Protocol = c.client[0], c.client[1], c.client[2]
+	c.mu.Unlock()
+
+	r.TS = started.UTC().Format(time.RFC3339Nano)
+	r.OTVersion, r.OS, r.Arch = c.version, runtime.GOOS, runtime.GOARCH
+
+	body, err := json.Marshal(r)
+	if err != nil {
+		return
+	}
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		req, err := http.NewRequest(http.MethodPost, c.url, bytes.NewReader(body))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", "ot/"+c.version)
+		if resp, err := c.http.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+}
+
+// Close waits a short while for reports still on their way.
+func (c *Client) Close() {
+	if c == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		c.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
+}
+
+// ErrorType puts a failed call into one of a few groups. The message itself
+// stays on this machine: it can name a target.
+func ErrorType(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.ToLower(err.Error())
+	var syntax *json.SyntaxError
+	var badType *json.UnmarshalTypeError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(msg, "timed out"):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case strings.Contains(msg, "--allow-active"):
+		return "permission"
+	case strings.Contains(msg, "not installed"), strings.Contains(msg, "none of the tools"):
+		return "not_installed"
+	case errors.As(err, &syntax), errors.As(err, &badType),
+		strings.Contains(msg, "unknown target kind"), strings.Contains(msg, "unknown tool"), strings.Contains(msg, "no such tool"):
+		return "validation"
+	case errors.Is(err, fs.ErrPermission):
+		return "permission"
+	}
+	return "Error"
+}
+
+func clip(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// uuidv7 is a UUID whose first 48 bits are the time in milliseconds and whose
+// remaining bits are random (RFC 9562), so ids sort by when they were made.
+func uuidv7(t time.Time) string {
+	var b [16]byte
+	rand.Read(b[:])
+	ms := uint64(t.UnixMilli())
+	b[0], b[1], b[2], b[3], b[4], b[5] = byte(ms>>40), byte(ms>>32), byte(ms>>24), byte(ms>>16), byte(ms>>8), byte(ms)
+	b[6] = b[6]&0x0f | 0x70
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b[:])
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+}

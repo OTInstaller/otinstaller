@@ -1,0 +1,22 @@
+name: spiderfoot
+description: "Automated OSINT collection: 200+ modules gather and correlate data on an IP, domain, email, name or username"
+homepage: https://github.com/smicallef/spiderfoot
+license: MIT
+categories: [recon, automation, domain, email, people]
+inputs: [domain, ip, email, username, phone]
+active_scan: true
+version_args: ["-V"]
+notes: "Run the web interface with \"ot run spiderfoot -l 127.0.0.1:5001\", or a scan from the command line with -s <target>. Some modules touch the target directly; -u passive limits a scan to modules that do not."
+install:
+  - method: source
+    repo: smicallef/spiderfoot
+    version: "4.0"
+    tag_prefix: v
+    bin: spiderfoot
+    entry: sf.py
+    # 4.0 pins PyYAML 5.4.1, which has prebuilt wheels only up to Python 3.9.
+    python: "3.9"
+    # Where it has no prebuilt wheel (macOS on Apple silicon), PyYAML 5.4.1
+    # is built from source, which fails with Cython 3.
+    build_constraints: ["cython<3"]
+    source_sha256: 8b5dac6b846ae854f85243839e3a16c7412cdfbb87b2c3689829a5e40d3ccf4e

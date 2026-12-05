@@ -1,0 +1,14 @@
+name: torbot
+description: "Crawl .onion sites over Tor and map their links, emails and page details"
+homepage: https://github.com/DedSecInside/TorBot
+license: GPL-3.0
+categories: [darkweb, crawler, tor]
+inputs: [url]
+active_scan: true
+version_args: ["--version"]
+notes: Needs a Tor SOCKS proxy, by default on 127.0.0.1:9050.
+install:
+  - method: uv
+    package: torbot
+    version: "4.4.0"
+    bin: torbot

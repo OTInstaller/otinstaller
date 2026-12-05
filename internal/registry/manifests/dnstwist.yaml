@@ -1,0 +1,13 @@
+name: dnstwist
+description: Generate look-alike domains and find the ones registered for phishing or typosquatting
+homepage: https://github.com/elceef/dnstwist
+license: Apache-2.0
+categories: [domain, phishing, brand]
+inputs: [domain]
+install:
+  - method: uv
+    package: dnstwist
+    # The "full" extra minus py-tlsh, which needs a C compiler on Windows.
+    with: [dnspython, geoip2, idna, ppdeep, tld]
+    version: "20250130"
+    bin: dnstwist

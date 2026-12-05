@@ -1,0 +1,19 @@
+name: exiftool
+description: Read and write metadata (EXIF, GPS, author, software) in images, documents and media
+homepage: https://exiftool.org
+license: GPL-1.0-or-later OR Artistic-1.0-Perl
+categories: [metadata, image, file]
+inputs: [file]
+version_args: ["-ver"]
+install:
+  - method: system
+    bin: exiftool
+    packages:
+      winget: OliverBetz.ExifTool
+      scoop: exiftool
+      choco: exiftool
+      brew: exiftool
+      apt: libimage-exiftool-perl
+      dnf: perl-Image-ExifTool
+      pacman: perl-image-exiftool
+      apk: exiftool

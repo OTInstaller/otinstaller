@@ -1,0 +1,21 @@
+name: cariddi
+description: "Crawl a site for endpoints, secrets, API keys and interesting files"
+homepage: https://github.com/edoardottt/cariddi
+license: GPL-3.0
+categories: [web, crawler, secrets]
+inputs: [url, domain]
+active_scan: true
+version_args: ["-version"]
+install:
+  - method: github
+    repo: edoardottt/cariddi
+    version: "1.4.6"
+    tag_prefix: v
+    bin: cariddi
+    checksums: "cariddi_{version}_checksums.txt"
+    assets:
+      windows/amd64: "cariddi_{version}_windows_amd64.zip"
+      linux/amd64: "cariddi_{version}_linux_amd64.zip"
+      linux/arm64: "cariddi_{version}_linux_arm64.zip"
+      darwin/amd64: "cariddi_{version}_macOS_amd64.zip"
+      darwin/arm64: "cariddi_{version}_macOS_arm64.zip"

@@ -1,0 +1,34 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds every platform and keeps the files on
+# a GitHub release in this repository, as the record of what was built.
+# The public downloads are built, signed and served from otinstaller.com;
+# see "Releases" in the README.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Build
+        run: go run ./tools/release -version "${GITHUB_REF_NAME#v}" -license Apache-2.0
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.tar.gz dist/checksums.txt --title "$GITHUB_REF_NAME" --generate-notes
+      - name: Attach package manifests
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaging
+          path: dist/packaging

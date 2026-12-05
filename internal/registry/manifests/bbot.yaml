@@ -1,0 +1,20 @@
+name: bbot
+description: "Recursive OSINT automation: subdomains, emails, web and cloud findings in one run"
+homepage: https://github.com/blacklanternsecurity/bbot
+license: GPL-3.0
+categories: [domain, subdomain, recon, automation]
+inputs: [domain]
+active_scan: true
+version_args: ["--version"]
+install:
+  - method: uv
+    package: bbot
+    version: "3.1.0"
+    bin: bbot
+    # 3.1.0 needs yara-python 4.5.4, which has prebuilt wheels up to Python 3.13.
+    python: "3.12"
+    # Linux only for now. Upstream supports macOS too, but bbot 3.1.0 needs
+    # blasthttp, which publishes no macOS build: uv would have to compile it
+    # from Rust source with OpenSSL, which fails on a stock Mac. Add darwin
+    # back once https://pypi.org/project/blasthttp/#files has macosx wheels.
+    platforms: [linux]

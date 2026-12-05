@@ -1,0 +1,13 @@
+name: onionsearch
+description: "Search several .onion search engines at once"
+homepage: https://github.com/megadose/OnionSearch
+license: GPL-3.0
+categories: [darkweb, search]
+inputs: [query]
+status: unmaintained
+notes: The last release is from 2021. Needs a Tor SOCKS proxy on 127.0.0.1:9050.
+install:
+  - method: uv
+    package: onionsearch
+    version: "1.3"
+    bin: onionsearch

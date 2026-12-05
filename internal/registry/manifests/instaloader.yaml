@@ -1,0 +1,12 @@
+name: instaloader
+description: Download Instagram profiles, posts, stories and metadata
+homepage: https://github.com/instaloader/instaloader
+license: MIT
+categories: [instagram, social, media]
+inputs: [username]
+version_args: ["--version"]
+install:
+  - method: uv
+    package: instaloader
+    version: "4.16.1"
+    bin: instaloader

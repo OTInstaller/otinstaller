@@ -1,0 +1,20 @@
+name: gau
+description: "Fetch known URLs for a domain from the Wayback Machine, Common Crawl and others"
+homepage: https://github.com/lc/gau
+license: MIT
+categories: [url, archive, web]
+inputs: [domain]
+version_args: ["--version"]
+install:
+  - method: github
+    repo: lc/gau
+    version: "2.2.4"
+    tag_prefix: v
+    bin: gau
+    checksums: "gau_{version}_checksums.txt"
+    assets:
+      windows/amd64: "gau_{version}_windows_amd64.zip"
+      linux/amd64: "gau_{version}_linux_amd64.tar.gz"
+      linux/arm64: "gau_{version}_linux_arm64.tar.gz"
+      darwin/amd64: "gau_{version}_darwin_amd64.tar.gz"
+      darwin/arm64: "gau_{version}_darwin_arm64.tar.gz"

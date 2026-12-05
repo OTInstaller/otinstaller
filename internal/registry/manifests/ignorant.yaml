@@ -1,0 +1,13 @@
+name: ignorant
+description: "Check which sites a phone number is registered on"
+homepage: https://github.com/megadose/ignorant
+license: GPL-3.0
+categories: [phone, people]
+inputs: [phone]
+status: unmaintained
+notes: The last release is from 2021.
+install:
+  - method: uv
+    package: ignorant
+    version: "1.2"
+    bin: ignorant

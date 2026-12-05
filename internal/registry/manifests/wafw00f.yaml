@@ -1,0 +1,13 @@
+name: wafw00f
+description: "Identify the web application firewall protecting a site"
+homepage: https://github.com/EnableSecurity/wafw00f
+license: BSD-3-Clause
+categories: [web, waf]
+inputs: [url]
+active_scan: true
+version_args: ["--version"]
+install:
+  - method: uv
+    package: wafw00f
+    version: "2.4.2"
+    bin: wafw00f

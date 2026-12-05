@@ -1,0 +1,30 @@
+name: phoneinfoga
+description: Gather carrier, line type and footprint information for phone numbers
+homepage: https://github.com/sundowndev/phoneinfoga
+license: GPL-3.0
+categories: [phone, people]
+inputs: [phone]
+status: unmaintained
+version_args: ["version"]
+notes: The last upstream release is from February 2024.
+install:
+  - method: github
+    repo: sundowndev/phoneinfoga
+    version: "2.11.0"
+    tag_prefix: v
+    bin: phoneinfoga
+    checksums: "phoneinfoga_checksums.txt"
+    assets:
+      windows/amd64: "phoneinfoga_Windows_x86_64.tar.gz"
+      windows/arm64: "phoneinfoga_Windows_arm64.tar.gz"
+      linux/amd64: "phoneinfoga_Linux_x86_64.tar.gz"
+      linux/arm64: "phoneinfoga_Linux_arm64.tar.gz"
+      darwin/amd64: "phoneinfoga_Darwin_x86_64.tar.gz"
+      darwin/arm64: "phoneinfoga_Darwin_arm64.tar.gz"
+env:
+  - name: NUMVERIFY_API_KEY
+    description: Numverify key, enables carrier and line-type lookups
+  - name: GOOGLE_API_KEY
+    description: Google Custom Search API key, enables live search results
+  - name: GOOGLECSE_CX
+    description: Google Custom Search engine ID, used with GOOGLE_API_KEY

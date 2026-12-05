@@ -1,0 +1,12 @@
+name: toutatis
+description: "Extract public contact details and metadata from an Instagram account"
+homepage: https://github.com/megadose/toutatis
+license: GPL-3.0
+categories: [instagram, social]
+inputs: [username]
+notes: Needs the session ID of an Instagram account of your own.
+install:
+  - method: uv
+    package: toutatis
+    version: "1.31"
+    bin: toutatis

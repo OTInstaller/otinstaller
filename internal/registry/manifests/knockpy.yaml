@@ -1,0 +1,11 @@
+name: knockpy
+description: "Enumerate subdomains by passive lookup and wordlist, with HTTP and TLS checks"
+homepage: https://github.com/guelfoweb/knock
+license: GPL-3.0
+categories: [domain, subdomain]
+inputs: [domain]
+install:
+  - method: uv
+    package: knock-subdomains
+    version: "9.0.0"
+    bin: knockpy

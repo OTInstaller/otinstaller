@@ -1,0 +1,12 @@
+name: yt-dlp
+description: "Download video, audio and metadata from thousands of sites for archiving"
+homepage: https://github.com/yt-dlp/yt-dlp
+license: Unlicense
+categories: [media, video, archive]
+inputs: [url]
+version_args: ["--version"]
+install:
+  - method: uv
+    package: yt-dlp
+    version: "2026.11.23"
+    bin: yt-dlp
