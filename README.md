@@ -233,14 +233,21 @@ Two things are off unless you start it with a flag:
 `ot` reports how it is used, so that we can see which tools people install, which installs and scans fail, and where `ot` itself goes wrong. Reports are on unless you turn them off:
 
 ```console
-$ ot telemetry          # whether reports are on, and exactly what one looks like
+$ ot telemetry          # whether reports are on, the id of this copy of ot, and exactly what a report looks like
 $ ot telemetry show     # the reports that are waiting to be sent, as they will be sent
-$ ot telemetry off      # turn them off and delete the ones waiting
+$ ot telemetry off      # turn them off, and delete the id and the reports that are waiting
 ```
 
 `OT_TELEMETRY=off` or `DO_NOT_TRACK=1` in the environment does the same as `ot telemetry off`.
 
-What a report never holds: a target, an argument, the value of a flag, a file name or path, any output of a tool, an API key, or the text of an error message. Nothing in it identifies you or your machine: there is no install id, and the only id is a random one made new for each run of `ot`, which ties the events of that one run together and is stored nowhere else.
+What a report never holds: a target, an argument, the value of a flag, a file name or path, any output of a tool, an API key, or the text of an error message.
+
+A report carries two ids, both random:
+
+- `run` is made new for each run of `ot` and ties the events of that one run together. It is stored nowhere else.
+- `install` is the id of this copy of `ot`. It tells one install from another, which is how we count how many copies are in use and whether they still are a month later. It is a version 4 UUID, random bits and nothing else: no part of it comes from your machine, your account or your network. It is made with the first report, kept in `~/.ot/telemetry.json` and shown by `ot telemetry`. It does join the reports of one copy of `ot` to each other, so if you would rather it did not exist, `ot telemetry off` deletes it, and `ot telemetry on` afterwards starts under a new one.
+
+Nothing else in a report says who you are or which machine this is, and the site does not keep the address a report came from.
 
 When nothing is reported at all:
 
@@ -265,11 +272,11 @@ These are the events, by the name in their `event` field:
 | `crash` | `ot` itself crashed. | `command`, `panic_type` (the Go type of what went wrong), `frames` (function, file name and line in `ot`'s own source), and `message` only for an error raised by the Go runtime, such as an index out of range, whose text is numbers and type names. |
 | `first_run` | The first run that reports, in a new `~/.ot`. | Nothing more. |
 
-Every event holds `id` (random, so that an event sent twice is counted once), `event`, `run` (the random id of this run), `ts` (the time), `ot_version`, and `ci` when the `CI` variable is set. The request that carries them adds the system and processor `ot` runs on.
+Every event holds `id` (random, so that an event sent twice is counted once), `event`, `run` (the random id of this run), `install` (the random id of this copy of `ot`), `ts` (the time), `ot_version`, and `ci` when the `CI` variable is set. The request that carries them adds the system and processor `ot` runs on.
 
 An event about something that failed holds `status` `failed` and two fields that say what kind of failure it was: `error_type`, one of a fixed list such as `network`, `checksum`, `not_found`, `timeout` or `permission`, and `error_chain`, the Go types of the error, such as `*url.Error>*net.OpError`, with an HTTP status or an exit code where there is one. Neither is the error's message, which can name a target or a path.
 
-`ot mcp` reports in the same way and under the same switches: the MCP tool that was called, how long it took, whether it failed and with which `error_type`, the kind of a scan, the registry name of a tool that was run, the agent's name, and the version and system of `ot`. Its reports carry a random id that lasts one conversation.
+`ot mcp` reports in the same way and under the same switches: the MCP tool that was called, how long it took, whether it failed and with which `error_type`, the kind of a scan, the registry name of a tool that was run, the agent's name, and the version and system of `ot`. Its reports carry a random id that lasts one conversation, and the same `install` id.
 
 The code is [`internal/telemetry`](internal/telemetry), [`internal/cli/usage.go`](internal/cli/usage.go) and `observeMCP` in [`internal/cli/telemetry.go`](internal/cli/telemetry.go). A test fails if an event or a field is added without being named here. <https://otinstaller.com/privacy/> says the same for users.
 

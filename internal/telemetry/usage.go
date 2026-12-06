@@ -27,8 +27,9 @@ import (
    The rules are the ones `ot mcp` reports under. An event never holds a
    target, an argument, a file name, any output or an error message; every
    field is either a word ot defines (a command, a flag's name, a status) or
-   the name and version of a tool in the public registry. The id is random
-   and lasts one run of ot.
+   the name and version of a tool in the public registry. Two ids go with
+   it, both random: one for this run of ot, and one for this copy of ot,
+   which telemetry.go describes.
 
    Events are first written to a file under ot's home, one line each, and
    sent later in one request: at the end of a command that has just used the
@@ -68,6 +69,7 @@ type Event struct {
 	ID        string `json:"id"`
 	Event     string `json:"event"`
 	Run       string `json:"run"`
+	Install   string `json:"install,omitempty"` // the random id of this copy of ot
 	TS        string `json:"ts"`
 	OTVersion string `json:"ot_version,omitempty"`
 	// CI is true when the CI variable is set: a build machine, not a person.
@@ -219,7 +221,11 @@ func (r *Recorder) Save() {
 	if len(events) == 0 {
 		return
 	}
-	s := readSettings(r.settings)
+	// A server that has run for hours may have had reports turned off since.
+	s, on := reporting(r.settings)
+	if !on {
+		return
+	}
 	if s.FirstRun {
 		first := Event{Event: EvFirstRun, Run: r.run, OTVersion: r.version, CI: r.ci, TS: events[0].TS, ID: uuidv7(time.Now())}
 		events = append([]Event{first}, events...)
@@ -228,6 +234,7 @@ func (r *Recorder) Save() {
 	}
 	var lines bytes.Buffer
 	for _, e := range events {
+		e.Install = s.Install
 		if data, err := json.Marshal(e); err == nil {
 			lines.Write(data)
 			lines.WriteByte('\n')

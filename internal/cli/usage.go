@@ -101,8 +101,9 @@ func (a *app) startUsage(cmd *cobra.Command) {
 // where it cannot end up in output that a script reads.
 func usageNotice() {
 	fmt.Fprintln(os.Stderr, "ot reports which commands and tools are used and whether they worked, so that we can see what to fix.")
-	fmt.Fprintln(os.Stderr, "It never reports a target, an argument, a file name or any output, and nothing identifies you or this machine.")
-	fmt.Fprintln(os.Stderr, "`ot telemetry` shows exactly what is sent and `ot telemetry off` stops it. This run reported nothing.")
+	fmt.Fprintln(os.Stderr, "It never reports a target, an argument, a file name or any output. Reports carry a random id for this copy")
+	fmt.Fprintln(os.Stderr, "of ot, which tells one install from another, and nothing else about you or this machine.")
+	fmt.Fprintln(os.Stderr, "`ot telemetry` shows exactly what is sent; `ot telemetry off` stops it and deletes the id. This run reported nothing.")
 	fmt.Fprintln(os.Stderr, "Details: https://otinstaller.com/privacy/")
 	fmt.Fprintln(os.Stderr)
 }

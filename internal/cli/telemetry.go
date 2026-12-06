@@ -30,14 +30,17 @@ of its MCP tools were called. If ot itself crashes it reports where in its
 own code.
 
 A report never holds a target, an argument, a file name, any output or an
-error message, and nothing in it identifies you or this machine. A run that
-was asked to use a proxy or Tor reports nothing at all.
-https://otinstaller.com/privacy/ has the details.
+error message. It carries a random id for this copy of ot, which tells one
+install from another and is made from random bytes alone, and nothing else
+about you or this machine. A run that was asked to use a proxy or Tor
+reports nothing at all. https://otinstaller.com/privacy/ has the details.
 
-  ot telemetry          show whether reports are on, and what one looks like
+  ot telemetry          show whether reports are on, the id of this copy of
+                        ot, and what a report looks like
   ot telemetry show     print the reports that are waiting to be sent
-  ot telemetry off      turn reports off and delete the ones waiting
-  ot telemetry on       turn them back on
+  ot telemetry off      turn reports off, and delete the id and the reports
+                        that are waiting
+  ot telemetry on       turn them back on, under a new id
 
 OT_TELEMETRY=off or DO_NOT_TRACK=1 in the environment also turns them off.`,
 		Args:      cobra.MaximumNArgs(1),
@@ -67,22 +70,34 @@ OT_TELEMETRY=off or DO_NOT_TRACK=1 in the environment also turns them off.`,
 				} else {
 					fmt.Printf("%s Usage reports are %s: %s.\n", ui.OK(), ui.Bold("off"), reason)
 				}
+				// The id is shown, never made, here: it is made with the first report.
+				install := telemetry.Install(path)
+				switch {
+				case !on:
+				case install != "":
+					fmt.Printf("  The id of this copy of ot is %s. `ot telemetry off` deletes it.\n", install)
+				default:
+					fmt.Println("  This copy of ot has no id yet. One is made, from random bytes alone, with its first report.")
+				}
+				if install == "" {
+					install = "ins_<random, the same for every report from this copy of ot>"
+				}
 				now := time.Now().UTC().Format(time.RFC3339)
 				fmt.Printf("\nReports are sent to %s. These are examples, each shown in full:\n\n", telemetry.URL())
 				sample("A command that ran", telemetry.Event{
-					ID: "<random>", Event: telemetry.EvCommand, Run: "run_<random, new for each run of ot>", TS: now, OTVersion: version,
+					ID: "<random>", Event: telemetry.EvCommand, Run: "run_<random, new for each run of ot>", Install: install, TS: now, OTVersion: version,
 					Command: "install", Flags: []string{"category"}, Installed: 12, Status: telemetry.StOK, DurationMS: 48210,
 				})
 				sample("A tool that was installed", telemetry.Event{
-					ID: "<random>", Event: telemetry.EvToolInstall, Run: "run_<the same>", TS: now, OTVersion: version,
+					ID: "<random>", Event: telemetry.EvToolInstall, Run: "run_<the same>", Install: install, TS: now, OTVersion: version,
 					Tool: "sherlock", Method: "uv", Version: "0.16.2", Action: "install", Pin: "pin", Status: telemetry.StOK, DurationMS: 9120,
 				})
 				sample("How a tool did in the scans of one run", telemetry.Event{
-					ID: "<random>", Event: telemetry.EvScanTool, Run: "run_<the same>", TS: now, OTVersion: version,
+					ID: "<random>", Event: telemetry.EvScanTool, Run: "run_<the same>", Install: install, TS: now, OTVersion: version,
 					Tool: "subfinder", Method: "github", Version: "2.17.0", ScanKind: "domain", Runs: 3, Found: 3, TimedOut: 1, Status: telemetry.StFailed, DurationMS: 41800,
 				})
 				sample("An MCP tool an agent called", telemetry.Report{
-					V: 1, Event: "tool_call", Session: "ses_<random, new for each conversation>", TS: now,
+					V: 1, Event: "tool_call", Session: "ses_<random, new for each conversation>", Install: install, TS: now,
 					OTVersion: version, OS: runtime.GOOS, Arch: runtime.GOARCH,
 					ClientName: "<the agent's name>", ClientVersion: "<its version>", Protocol: "2025-06-18",
 					Tool: "scan", DurationMS: 1840, ScanKind: "username",

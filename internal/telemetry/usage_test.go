@@ -407,7 +407,7 @@ func (a answered) HTTPStatus() int { return int(a) }
 // has to be added here on purpose, and to the README and the privacy page.
 func TestEventHasOnlyTheFieldsThatAreDocumented(t *testing.T) {
 	want := []string{
-		"id", "event", "run", "ts", "ot_version", "ci",
+		"id", "event", "run", "install", "ts", "ot_version", "ci",
 		"command", "flags", "installed",
 		"tool", "method", "version", "action", "pin",
 		"status", "error_type", "error_chain", "duration_ms",
@@ -422,5 +422,84 @@ func TestEventHasOnlyTheFieldsThatAreDocumented(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("an event holds\n%v\nwant\n%v", got, want)
+	}
+}
+
+func TestEveryReportCarriesTheIdOfThisCopyOfOt(t *testing.T) {
+	s := newSite(t)
+	path, queue := home(t)
+	Notice(path)
+	if Install(path) != "" {
+		t.Fatal("an id was made before anything was reported")
+	}
+	for _, cmd := range []string{"install", "list"} {
+		r := NewRecorder(path, queue, "1.2.3")
+		r.Add(Event{Event: EvCommand, Command: cmd, Status: StOK})
+		r.Save()
+		r.Flush(context.Background())
+	}
+	// Random bits alone: a version 4 UUID, which does not even say when it was made.
+	id := Install(path)
+	if len(id) != 40 || !strings.HasPrefix(id, "ins_") || id[18] != '4' || !installForm(id) {
+		t.Fatalf("the id is %q; want ins_ and a version 4 UUID", id)
+	}
+	runs := map[string]bool{}
+	got := s.events(t)
+	for _, e := range got {
+		if e.Install != id {
+			t.Errorf("event %+v does not carry the id %s", e, id)
+		}
+		runs[e.Run] = true
+	}
+	if len(got) != 3 || len(runs) != 2 {
+		t.Errorf("the site took %d events of %d runs; want 3 of 2", len(got), len(runs))
+	}
+
+	// Turning reports off deletes the id, and turning them on starts a new one.
+	SetEnabled(path, false)
+	if Install(path) != "" {
+		t.Fatal("the id outlived `ot telemetry off`")
+	}
+	SetEnabled(path, true)
+	r := NewRecorder(path, queue, "1.2.3")
+	r.Add(Event{Event: EvCommand, Command: "list", Status: StOK})
+	r.Save()
+	if next := Install(path); !installForm(next) || next == id {
+		t.Errorf("after off and on the id is %q; want a new one, not %q", next, id)
+	}
+}
+
+func TestAnIdThatIsNotOursIsReplaced(t *testing.T) {
+	newSite(t)
+	path, queue := home(t)
+	Notice(path)
+	s := readSettings(path)
+	s.Install = "jane@example.com"
+	writeSettings(path, s)
+	r := NewRecorder(path, queue, "1.2.3")
+	r.Add(Event{Event: EvCommand, Command: "list", Status: StOK})
+	r.Save()
+	if id := Install(path); !installForm(id) {
+		t.Errorf("the id is still %q", id)
+	}
+	if waiting := strings.Join(Waiting(queue), ""); strings.Contains(waiting, "jane") {
+		t.Errorf("what was typed into the settings file is waiting to be sent: %s", waiting)
+	}
+}
+
+func TestReportsTurnedOffWhileOtRunsAreNotMade(t *testing.T) {
+	s := newSite(t)
+	path, queue := home(t)
+	Notice(path)
+	// `ot mcp` runs for hours; `ot telemetry off` in another terminal has to hold for it.
+	r := NewRecorder(path, queue, "1.2.3")
+	c := New(path, "1.2.3")
+	SetEnabled(path, false)
+	r.Add(Event{Event: EvToolInstall, Tool: "sherlock", Status: StOK})
+	r.Save()
+	c.Send(Report{Event: "tools_list"}, time.Now())
+	c.Close()
+	if len(Waiting(queue)) != 0 || Install(path) != "" || len(s.batches) != 0 {
+		t.Errorf("reports were off, yet %d event(s) wait, %d request(s) were sent and the id is %q", len(Waiting(queue)), len(s.batches), Install(path))
 	}
 }

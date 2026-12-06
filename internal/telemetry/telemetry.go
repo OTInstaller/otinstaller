@@ -5,9 +5,14 @@
 // settings; usage.go holds what the other commands report.
 //
 // A report never holds a target, an argument, a file name, any output or an
-// error message. It is sent to ot's own site, not to an analytics service,
-// and carries a random id that lasts for one run of ot, or one conversation
-// with an agent. Nothing identifies the machine or the person.
+// error message. It is sent to ot's own site, not to an analytics service.
+//
+// A report carries two random ids: one that lasts for one run of ot, or one
+// conversation with an agent, and one for this copy of ot, which is kept in
+// the settings file and tells one install from another: how many there are,
+// and whether they are still in use a month later. It is made from random
+// bytes alone, nothing of the machine or the person goes into it, and
+// `ot telemetry off` deletes it.
 //
 // Reports are on by default and can be turned off with `ot telemetry off`,
 // OT_TELEMETRY=off or DO_NOT_TRACK=1. Nothing is reported from a run that
@@ -44,6 +49,7 @@ type Report struct {
 	V             int    `json:"v"`
 	Event         string `json:"event"` // "initialize", "tools_list" or "tool_call"
 	Session       string `json:"session"`
+	Install       string `json:"install,omitempty"`
 	TS            string `json:"ts"`
 	OTVersion     string `json:"ot_version,omitempty"`
 	OS            string `json:"os"`
@@ -69,6 +75,9 @@ type settings struct {
 	Notice  int  `json:"notice,omitempty"`
 	// FirstRun is true until the first report from this home has been made.
 	FirstRun bool `json:"first_run,omitempty"`
+	// Install is the random id of this copy of ot, "ins_" and a UUID. It is
+	// made when the first report is, and deleted when reports are turned off.
+	Install string `json:"install,omitempty"`
 	// RetryAfter is set when the site could not be reached: no report is
 	// tried again before it.
 	RetryAfter time.Time `json:"retry_after,omitzero"`
@@ -95,11 +104,42 @@ func writeSettings(path string, s settings) error {
 	return os.WriteFile(path, append(data, '\n'), 0o644)
 }
 
-// SetEnabled records the user's choice in the settings file.
+// SetEnabled records the user's choice in the settings file. Turning
+// reports off also deletes the id of this copy of ot, so turning them on
+// again starts under a new one.
 func SetEnabled(path string, on bool) error {
 	s := readSettings(path)
 	s.Enabled = &on
+	if !on {
+		s.Install = ""
+	}
 	return writeSettings(path, s)
+}
+
+// Install returns the id reports from this copy of ot carry, or "" when
+// none has been made yet.
+func Install(path string) string { return readSettings(path).Install }
+
+// installForm is what an id of ours looks like. One that does not fit, in a
+// settings file someone edited, is replaced.
+func installForm(id string) bool {
+	return len(id) == 40 && strings.HasPrefix(id, "ins_") && strings.Trim(id[4:], "0123456789abcdef-") == ""
+}
+
+// reporting reads the settings for a report that is about to be made. It
+// says no when reports were turned off since this run started, and otherwise
+// returns the settings with the id of this copy of ot in them, made now if
+// there was none.
+func reporting(path string) (settings, bool) {
+	s := readSettings(path)
+	if s.Enabled != nil && !*s.Enabled {
+		return s, false
+	}
+	if !installForm(s.Install) {
+		s.Install = "ins_" + uuidv4()
+		writeSettings(path, s)
+	}
+	return s, true
 }
 
 // Status says whether reports are sent and, if not, why. The environment
@@ -133,9 +173,10 @@ func URL() string {
 // Client sends reports in the background. A nil Client sends nothing, so
 // callers need not check whether reporting is on.
 type Client struct {
-	url     string
-	version string
-	http    *http.Client
+	settings string
+	url      string
+	version  string
+	http     *http.Client
 
 	mu       sync.Mutex
 	session  string
@@ -149,7 +190,7 @@ func New(settingsPath, version string) *Client {
 	if on, _ := Status(settingsPath, version); !on {
 		return nil
 	}
-	return &Client{url: URL(), version: version, http: &http.Client{Timeout: 4 * time.Second}}
+	return &Client{settings: settingsPath, url: URL(), version: version, http: &http.Client{Timeout: 4 * time.Second}}
 }
 
 // SetClient remembers what the agent said about itself in the handshake, and
@@ -171,6 +212,12 @@ func (c *Client) Send(r Report, started time.Time) {
 	if c == nil {
 		return
 	}
+	// The server runs for hours: reports may have been turned off since.
+	s, on := reporting(c.settings)
+	if !on {
+		return
+	}
+	r.Install = s.Install
 	c.mu.Lock()
 	if c.session == "" || time.Since(c.lastUsed) >= sessionIdle {
 		c.session = "ses_" + uuidv7(started)
@@ -261,6 +308,20 @@ func uuidv7(t time.Time) string {
 	b[0], b[1], b[2], b[3], b[4], b[5] = byte(ms>>40), byte(ms>>32), byte(ms>>24), byte(ms>>16), byte(ms>>8), byte(ms)
 	b[6] = b[6]&0x0f | 0x70
 	b[8] = b[8]&0x3f | 0x80
+	return uuidText(b)
+}
+
+// uuidv4 is a UUID made of random bits alone, so it says nothing, not even
+// when it was made.
+func uuidv4() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return uuidText(b)
+}
+
+func uuidText(b [16]byte) string {
 	h := hex.EncodeToString(b[:])
 	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
 }
