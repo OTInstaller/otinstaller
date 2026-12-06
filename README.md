@@ -319,6 +319,8 @@ Go dependencies are deliberately few: `cobra` for the command line, `yaml.v3` fo
 
 ## Releases
 
+[CHANGELOG.md](CHANGELOG.md) says what changed in each release.
+
 Releases are built with [`tools/release`](tools/release), which makes the six platform builds, `checksums.txt` and its signature, plus Scoop, Homebrew and winget manifests in `dist/packaging` (not published anywhere yet). The maintainers sign them with the release key and publish them, together with the website and the signed registry index, at otinstaller.com. [`tools/sitedata`](tools/sitedata) prepares what the site is built from; the site itself is kept in a separate repository.
 
 A release is built from a commit, not from the directory the tool is run in. `tools/release` unpacks the commit into an empty directory and builds it there, with the Go release that `go.mod` names and with build settings of its own, so nothing is taken from the machine: not an edited file, not the line endings of a Windows checkout, not a `GOFLAGS` someone set. The same version of the same commit is then the same six archives, byte for byte, on Linux, macOS and Windows. CI builds them on all three and fails if they differ.
