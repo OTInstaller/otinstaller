@@ -45,8 +45,9 @@ Register it with an MCP client as the command "ot mcp". For Claude Code:
   claude mcp add ot -- ot mcp
 
 ot reports which of these tools are called, how long they take and whether
-they fail, never a target, an argument or any output. "ot telemetry off"
-turns that off; "ot telemetry" shows exactly what is sent.`,
+they fail, never a target, an argument or any output, and nothing at all
+when a proxy is set. "ot telemetry off" turns that off; "ot telemetry"
+shows exactly what is sent.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.useProxy(cmd); err != nil {
@@ -68,8 +69,12 @@ turns that off; "ot telemetry" shows exactly what is sent.`,
 				go a.startRegistryRefresh(newIndexFetcher().fetch, updateCheckLimit+time.Second)()
 			}
 			// Which tools agents call, how long they take and whether they fail; see `ot telemetry`.
-			telemetryNotice(version)
-			reports := telemetry.New(paths.Telemetry(), version)
+			// a.usage is nil when this run reports nothing: reports are off,
+			// a proxy was asked for, or this run showed the notice.
+			var reports *telemetry.Client
+			if a.usage != nil && a.proxy == nil {
+				reports = telemetry.New(paths.Telemetry(), version)
+			}
 			defer reports.Close()
 			if reports != nil {
 				srv.Observe = a.observeMCP(reports)

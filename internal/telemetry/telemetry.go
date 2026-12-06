@@ -1,13 +1,17 @@
-// Package telemetry reports how ot's MCP server is used: which of its tools
-// an agent called, how long the call took and whether it failed.
+// Package telemetry reports how ot is used, so that its maintainers can see
+// what to fix: which commands ran and whether they worked, which tools were
+// installed and how, how each tool did in a scan, and which of ot's MCP
+// tools an agent called. This file holds what `ot mcp` reports and the
+// settings; usage.go holds what the other commands report.
 //
-// A report never holds a target, an argument, any output or an error message.
-// It is sent to ot's own site, not to an analytics service, and carries a
-// random id that lasts for one conversation and is stored nowhere. Only
-// `ot mcp` reports anything; every other command is silent.
+// A report never holds a target, an argument, a file name, any output or an
+// error message. It is sent to ot's own site, not to an analytics service,
+// and carries a random id that lasts for one run of ot, or one conversation
+// with an agent. Nothing identifies the machine or the person.
 //
 // Reports are on by default and can be turned off with `ot telemetry off`,
-// OT_TELEMETRY=off or DO_NOT_TRACK=1. https://otinstaller.com/privacy/ says
+// OT_TELEMETRY=off or DO_NOT_TRACK=1. Nothing is reported from a run that
+// was asked to use a proxy or Tor. https://otinstaller.com/privacy/ says
 // the same in full.
 package telemetry
 
@@ -59,8 +63,15 @@ type Report struct {
 type settings struct {
 	// Enabled is nil until the user chooses.
 	Enabled *bool `json:"enabled,omitempty"`
-	// Noticed records that `ot mcp` has said once that it reports usage.
+	// Noticed records that the notice about reporting was shown once. It is
+	// what copies of ot up to 0.5.0 read; Notice says which notice it was.
 	Noticed bool `json:"noticed,omitempty"`
+	Notice  int  `json:"notice,omitempty"`
+	// FirstRun is true until the first report from this home has been made.
+	FirstRun bool `json:"first_run,omitempty"`
+	// RetryAfter is set when the site could not be reached: no report is
+	// tried again before it.
+	RetryAfter time.Time `json:"retry_after,omitzero"`
 }
 
 func readSettings(path string) settings {
@@ -117,19 +128,6 @@ func URL() string {
 		return v
 	}
 	return DefaultURL
-}
-
-// FirstNotice reports whether the one-time notice is still owed, and records
-// that it has now been given.
-func FirstNotice(path string) bool {
-	s := readSettings(path)
-	if s.Noticed {
-		return false
-	}
-	s.Noticed = true
-	// If the file cannot be written the notice is simply shown again next time.
-	writeSettings(path, s)
-	return true
 }
 
 // Client sends reports in the background. A nil Client sends nothing, so

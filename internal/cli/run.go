@@ -52,6 +52,7 @@ func (a *app) run(cmd *cobra.Command, name string, args []string) error {
 	if err != nil {
 		return err
 	}
+	a.ran = t.Name
 	// Decided before anything is installed or started: a tool that would
 	// connect directly is not run when a proxy was asked for.
 	if a.proxy != nil {

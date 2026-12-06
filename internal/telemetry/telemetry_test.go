@@ -62,22 +62,6 @@ func TestStatus(t *testing.T) {
 	}
 }
 
-func TestFirstNoticeIsGivenOnce(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "telemetry.json")
-	if !FirstNotice(path) {
-		t.Fatal("the first call should owe the notice")
-	}
-	if FirstNotice(path) {
-		t.Fatal("the second call should not")
-	}
-	// The notice must not undo a choice already made.
-	SetEnabled(path, false)
-	FirstNotice(path)
-	if s := readSettings(path); s.Enabled == nil || *s.Enabled {
-		t.Fatal("FirstNotice changed the enabled setting")
-	}
-}
-
 func TestSendPostsOnlyTheReport(t *testing.T) {
 	clearEnv(t)
 	got := make(chan map[string]any, 4)

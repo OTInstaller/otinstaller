@@ -33,6 +33,13 @@ What changed in each release of `ot`, newest first. This file starts after 0.5.0
 - `ot list --lock` prints the installed tools with their versions, and `ot install --from <file>` installs from such a list: the same tools at the same versions on another machine.
 - `ot list --names` prints the names alone.
 
+### Usage reports
+
+- **Changed:** `ot` now reports how it is used from its other commands too, where only `ot mcp` did: which commands ran and whether they worked, which tools were installed, updated and removed, how each tool did in a scan, which installed tools no longer start, and where `ot` itself crashed. A report never holds a target, an argument, a flag's value, a path, any output or an error message, and nothing in it identifies a user or a machine. The README's "What ot reports" lists every field.
+- The first run after this change says so once, on stderr, and reports nothing itself. `ot telemetry off`, `OT_TELEMETRY=off` and `DO_NOT_TRACK=1` turn reports off as before, and a choice already made with `ot telemetry off` still holds.
+- A run asked to use a proxy or Tor reports nothing, and that now includes `ot mcp`.
+- `ot telemetry show` prints the reports that are waiting to be sent.
+
 ### Releases and installing `ot`
 
 - `ot` is built with Go 1.27.4. Releases up to 0.5.0 were built with Go 1.27.0, which has known vulnerabilities in parts of the standard library that `ot` uses (`net/http`, `crypto/tls`, `crypto/x509`, `html/template`).

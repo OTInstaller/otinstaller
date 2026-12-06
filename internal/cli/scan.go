@@ -299,6 +299,7 @@ they are used. Everything else looks the target up in public sources.
 				rep := a.scanOne(cmd.Context(), t.scanTarget, t.parent, byKind[t.kind], runner, timeout)
 				rep.Parent = t.parent
 				rep.Proxied = a.proxy != nil
+				a.noteScan(rep)
 				reports = append(reports, rep)
 				findings += len(rep.Findings)
 				if pivot && t.parent == nil {

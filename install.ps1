@@ -89,4 +89,4 @@ elseif (-not $onPath) {
     Write-Host "Add $dir to your PATH to run it as 'ot'."
 }
 Write-Host 'Next: ot list'
-Write-Host 'Note: ot mcp reports anonymous usage counts, never targets. "ot telemetry off" stops it: https://otinstaller.com/privacy/'
+Write-Host 'Note: ot reports which commands and tools are used, never targets or arguments. "ot telemetry off" stops it: https://otinstaller.com/privacy/'

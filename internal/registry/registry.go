@@ -276,6 +276,8 @@ func (m *Method) validate() error {
 type Registry struct {
 	tools  map[string]*Tool
 	source Origin
+	// local names the tools whose manifest is the user's own.
+	local map[string]bool
 }
 
 // Load reads the built-in manifests, then those of the published index if
@@ -283,8 +285,8 @@ type Registry struct {
 // manifest with the same name replaces an earlier one, so the user's own
 // manifests always win.
 func Load(userDir string, idx *Index) (*Registry, error) {
-	r := &Registry{tools: map[string]*Tool{}}
-	if err := r.loadFS(embedded, "manifests", "built-in"); err != nil {
+	r := &Registry{tools: map[string]*Tool{}, local: map[string]bool{}}
+	if err := r.loadFS(embedded, "manifests", "built-in", false); err != nil {
 		return nil, err
 	}
 	if UsesIndex(idx) {
@@ -292,7 +294,7 @@ func Load(userDir string, idx *Index) (*Registry, error) {
 	}
 	if userDir != "" {
 		if _, err := os.Stat(userDir); err == nil {
-			if err := r.loadFS(os.DirFS(userDir), ".", userDir); err != nil {
+			if err := r.loadFS(os.DirFS(userDir), ".", userDir, true); err != nil {
 				return nil, err
 			}
 		}
@@ -300,7 +302,7 @@ func Load(userDir string, idx *Index) (*Registry, error) {
 	return r, nil
 }
 
-func (r *Registry) loadFS(fsys fs.FS, dir, label string) error {
+func (r *Registry) loadFS(fsys fs.FS, dir, label string, local bool) error {
 	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
 		return err
@@ -323,6 +325,9 @@ func (r *Registry) loadFS(fsys fs.FS, dir, label string) error {
 			return fmt.Errorf("%s manifest %s: %w", label, e.Name(), err)
 		}
 		r.tools[t.Name] = t
+		if local {
+			r.local[t.Name] = true
+		}
 	}
 	return nil
 }
@@ -346,6 +351,10 @@ func Parse(data []byte) (*Tool, error) {
 
 // Origin says whether the manifests come from a published index.
 func (r *Registry) Origin() Origin { return r.source }
+
+// Local reports whether a tool's manifest is one the user wrote, in their
+// own registry directory, whether it adds a tool or replaces a built-in one.
+func (r *Registry) Local(name string) bool { return r.local[strings.ToLower(name)] }
 
 // Get looks a tool up by name, ignoring case.
 func (r *Registry) Get(name string) (*Tool, bool) {

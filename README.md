@@ -61,7 +61,7 @@ go build -o bin/ot ./cmd/ot      # bin/ot.exe on Windows
 | `ot doctor` | Check the environment and that every installed tool starts. |
 | `ot self-update` | Update `ot` itself to the newest release. `--check` only reports; `--version <v>` installs a named release. |
 | `ot mcp` | Serve the tools to an AI agent over the Model Context Protocol. |
-| `ot telemetry [on\|off]` | See or change what `ot mcp` reports about its own use. |
+| `ot telemetry [show\|on\|off]` | See or change [what `ot` reports](#what-ot-reports) about its own use. |
 | `ot registry update` | Fetch the newest published registry now. |
 | `ot registry check` | For contributors: confirm every download a manifest points to exists. |
 
@@ -226,16 +226,52 @@ Two things are off unless you start it with a flag:
 
 `run_tool` gives the agent each tool's full command line, including options that write files, so treat it like handing the agent a terminal restricted to those tools.
 
-### What ot mcp reports
+`ot mcp` reports which of these tools an agent calls; [What ot reports](#what-ot-reports) has the details.
 
-`ot mcp` reports how it is used, so that we can see which of its tools are worth improving and which fail: the MCP tool that was called, how long it took, whether it failed, the kind of a scan, the registry name of a tool that was run, the agent's name, and the version and system of `ot`. A report never holds a target, an argument, any output or an error message, and it carries a random id that lasts one conversation and is stored nowhere. Reports go to otinstaller.com, not to a third party's address. No other command reports anything; the daily look-up of the newest version, described under Install, sends nothing about the copy of `ot` that makes it.
+## What ot reports
+
+`ot` reports how it is used, so that we can see which tools people install, which installs and scans fail, and where `ot` itself goes wrong. Reports are on unless you turn them off:
 
 ```console
 $ ot telemetry          # whether reports are on, and exactly what one looks like
-$ ot telemetry off      # turn them off; OT_TELEMETRY=off or DO_NOT_TRACK=1 does the same
+$ ot telemetry show     # the reports that are waiting to be sent, as they will be sent
+$ ot telemetry off      # turn them off and delete the ones waiting
 ```
 
-The code is [`internal/telemetry`](internal/telemetry) and `observeMCP` in [`internal/cli/telemetry.go`](internal/cli/telemetry.go). <https://otinstaller.com/privacy/> says the same for users.
+`OT_TELEMETRY=off` or `DO_NOT_TRACK=1` in the environment does the same as `ot telemetry off`.
+
+What a report never holds: a target, an argument, the value of a flag, a file name or path, any output of a tool, an API key, or the text of an error message. Nothing in it identifies you or your machine: there is no install id, and the only id is a random one made new for each run of `ot`, which ties the events of that one run together and is stored nowhere else.
+
+When nothing is reported at all:
+
+- The first run tells you about reporting, on stderr, and reports nothing itself, so there is a run in which to turn it off. `ot run` never prints that notice, and reports nothing until another command has.
+- A run that was asked to use a proxy or Tor (`--proxy`, `--tor` or `OT_PROXY`) reports nothing and keeps nothing to send later.
+- `ot telemetry`, `ot completion` and `ot help` never report.
+- A copy of `ot` built from source reports nothing.
+
+A tool from your own manifests in `~/.ot/registry` is reported as `(local)`, without its name or version.
+
+Reports go to otinstaller.com, not to a third party's address. They wait in `~/.ot/telemetry-queue.jsonl` and are sent together, at the end of a command that has used the network anyway (`install`, `update`, `remove`, `scan`, `doctor`, `self-update`, `registry`). Other commands only add to the file. A report that could not be sent within a week is deleted. The daily look-up of the newest version, described under Install, is separate and sends nothing about the copy of `ot` that makes it.
+
+These are the events, by the name in their `event` field:
+
+| Event | When | What it holds besides the common fields |
+|---|---|---|
+| `command` | A command of `ot` ended. | `command` (its name, such as `case diff`), `flags` (the names of the flags given, never their values), `installed` (how many tools are installed), `status` (`ok`, `failed`, or `exit` when the command ended with a status of its own, as a wrapped tool or `ot doctor` does), `duration_ms`, and for `ot run` the `tool` that was run. |
+| `tool_install` | A tool was installed or updated, or that failed. | `tool`, `method` (`github`, `uv`, ...), `version`, `action` (`install`, `update` or `reinstall`), `pin` (`pin` for the registry's version, `latest`, or `chosen` for one you named), `status`, `duration_ms`. A version you named is reported only once it has installed. |
+| `tool_remove` | A tool was removed. | `tool`, `method`, `version`. |
+| `scan_tool` | Once for each tool and kind of target in a run of `ot scan`. | `tool`, `method`, `version`, `scan_kind` (`domain`, `email`, ...), and counts: `runs`, `failed`, `timed_out`, `unreadable` (the tool's output could not be read), `found` (runs with at least one finding, never how many findings), `duration_ms`. |
+| `tool_check` | `ot doctor` found an installed tool that no longer starts. | `tool`, `method`, `version`. |
+| `crash` | `ot` itself crashed. | `command`, `panic_type` (the Go type of what went wrong), `frames` (function, file name and line in `ot`'s own source), and `message` only for an error raised by the Go runtime, such as an index out of range, whose text is numbers and type names. |
+| `first_run` | The first run that reports, in a new `~/.ot`. | Nothing more. |
+
+Every event holds `id` (random, so that an event sent twice is counted once), `event`, `run` (the random id of this run), `ts` (the time), `ot_version`, and `ci` when the `CI` variable is set. The request that carries them adds the system and processor `ot` runs on.
+
+An event about something that failed holds `status` `failed` and two fields that say what kind of failure it was: `error_type`, one of a fixed list such as `network`, `checksum`, `not_found`, `timeout` or `permission`, and `error_chain`, the Go types of the error, such as `*url.Error>*net.OpError`, with an HTTP status or an exit code where there is one. Neither is the error's message, which can name a target or a path.
+
+`ot mcp` reports in the same way and under the same switches: the MCP tool that was called, how long it took, whether it failed and with which `error_type`, the kind of a scan, the registry name of a tool that was run, the agent's name, and the version and system of `ot`. Its reports carry a random id that lasts one conversation.
+
+The code is [`internal/telemetry`](internal/telemetry), [`internal/cli/usage.go`](internal/cli/usage.go) and `observeMCP` in [`internal/cli/telemetry.go`](internal/cli/telemetry.go). A test fails if an event or a field is added without being named here. <https://otinstaller.com/privacy/> says the same for users.
 
 ## How tools are installed
 
