@@ -59,6 +59,22 @@ func (a *app) useProxy(cmd *cobra.Command) error {
 	return a.proxy.Check(cmd.Context())
 }
 
+// proxyAsked reports whether this run was asked to use a proxy, by a flag
+// or by OT_PROXY, before the proxy itself has been looked at. A run that
+// was reports nothing about itself: someone hiding where their requests
+// come from has not asked ot to make one of its own.
+func proxyAsked(cmd *cobra.Command) bool {
+	if os.Getenv(proxyEnv) != "" {
+		return true
+	}
+	for _, name := range []string{"proxy", "tor"} {
+		if f := cmd.Flags().Lookup(name); f != nil && f.Changed {
+			return true
+		}
+	}
+	return false
+}
+
 // proxyBlock says why a tool cannot run through the proxy in use, or "" if
 // it can, or if there is no proxy.
 func (a *app) proxyBlock(tool string) string {

@@ -16,6 +16,7 @@ import (
 	"github.com/otinstaller/otinstaller/internal/registry"
 	"github.com/otinstaller/otinstaller/internal/shim"
 	"github.com/otinstaller/otinstaller/internal/state"
+	"github.com/otinstaller/otinstaller/internal/telemetry"
 	"github.com/otinstaller/otinstaller/internal/ui"
 )
 
@@ -28,15 +29,25 @@ type installOpts struct {
 
 // install installs one tool and records it. It returns the existing
 // install untouched when that already satisfies the request.
-func (a *app) install(ctx context.Context, name string, o installOpts) (*state.Installed, error) {
+func (a *app) install(ctx context.Context, name string, o installOpts) (_ *state.Installed, err error) {
 	t, err := a.tool(name)
 	if err != nil {
 		return nil, err
 	}
+	// What is reported of an install; see `ot telemetry`.
+	started := time.Now()
+	ev := telemetry.Event{Event: telemetry.EvToolInstall, Action: "install", Pin: "pin"}
+	defer func() {
+		if ev.Event != "" {
+			a.reportTool(ev, t, err, started)
+		}
+	}()
+
 	m, err := t.MethodFor(a.env.OS, a.env.Arch, o.method)
 	if err != nil {
 		return nil, err
 	}
+	ev.Method = m.Method
 	b, err := backend.For(m.Method, a.env)
 	if err != nil {
 		return nil, err
@@ -48,7 +59,11 @@ func (a *app) install(ctx context.Context, name string, o installOpts) (*state.I
 		version = backend.SystemVersion
 	case o.version != "":
 		version = o.version
+		if version != m.Version {
+			ev.Pin = "chosen"
+		}
 	case o.latest:
+		ev.Pin = "latest"
 		v, err := b.Latest(ctx, m)
 		if err != nil {
 			return nil, fmt.Errorf("finding the latest %s release: %w", t.Name, err)
@@ -57,11 +72,19 @@ func (a *app) install(ctx context.Context, name string, o installOpts) (*state.I
 			version = v
 		}
 	}
+	ev.Version = version
 
 	old := a.st.Get(t.Name)
 	if old != nil && !o.force && old.Method == m.Method && old.Version == version {
 		info("%s %s %s is already installed", ui.OK(), ui.Bold(t.Name), version)
+		ev.Event = "" // nothing was installed, so there is nothing to report
 		return old, nil
+	}
+	switch {
+	case old != nil && old.Method == m.Method && old.Version == version:
+		ev.Action = "reinstall"
+	case old != nil:
+		ev.Action = "update"
 	}
 
 	how := version + " via " + m.Method
@@ -367,6 +390,11 @@ func (a *app) remove(ctx context.Context, name string) error {
 	}
 	if err := b.Remove(ctx, inst); err != nil {
 		return fmt.Errorf("removing %s: %w", name, err)
+	}
+	if a.usage != nil {
+		e := telemetry.Event{Event: telemetry.EvToolRemove, Method: inst.Method, Status: telemetry.StOK}
+		e.Tool, e.Version = a.publicTool(name, inst.Version)
+		a.usage.Add(e)
 	}
 	if inst.Shim != "" {
 		os.Remove(inst.Shim)

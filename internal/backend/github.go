@@ -150,6 +150,10 @@ type statusError struct {
 	status string
 }
 
+// HTTPStatus is the status the server answered with. Usage reports name it,
+// since a 404 and a rate limit call for different fixes.
+func (e *statusError) HTTPStatus() int { return e.code }
+
 func (e *statusError) Error() string {
 	if e.code == http.StatusForbidden || e.code == http.StatusTooManyRequests {
 		return fmt.Sprintf("GET %s: %s (GitHub rate limit; set GITHUB_TOKEN to raise it)", e.url, e.status)

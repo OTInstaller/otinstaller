@@ -94,4 +94,4 @@ case ":$PATH:" in
 *) echo "Add $DIR to your PATH to run it as 'ot'." ;;
 esac
 echo "Next: ot list"
-echo "Note: ot mcp reports anonymous usage counts, never targets. 'ot telemetry off' stops it: https://otinstaller.com/privacy/"
+echo "Note: ot reports which commands and tools are used, never targets or arguments. 'ot telemetry off' stops it: https://otinstaller.com/privacy/"

@@ -16,6 +16,7 @@ import (
 	"github.com/otinstaller/otinstaller/internal/paths"
 	"github.com/otinstaller/otinstaller/internal/registry"
 	"github.com/otinstaller/otinstaller/internal/selfupdate"
+	"github.com/otinstaller/otinstaller/internal/telemetry"
 	"github.com/otinstaller/otinstaller/internal/ui"
 )
 
@@ -146,6 +147,13 @@ func (a *app) doctor(ctx context.Context) (failures int) {
 		}
 		line, err := probe(ctx, c.Path, c.Args[1:], inst.Version, t.VersionExit)
 		if err != nil {
+			// An installed tool that no longer starts is what a broken pin
+			// or a changed dependency looks like from here.
+			if a.usage != nil {
+				e := telemetry.Event{Event: telemetry.EvToolCheck, Method: inst.Method, Status: telemetry.StFailed, ErrorType: telemetry.Kind(err)}
+				e.Tool, e.Version = a.publicTool(name, inst.Version)
+				a.usage.Add(e)
+			}
 			fail(name, fmt.Sprintf("`%s %s` failed: %v", name, strings.Join(t.VersionArgs, " "), err))
 			continue
 		}

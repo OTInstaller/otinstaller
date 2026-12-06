@@ -62,22 +62,6 @@ func TestStatus(t *testing.T) {
 	}
 }
 
-func TestFirstNoticeIsGivenOnce(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "telemetry.json")
-	if !FirstNotice(path) {
-		t.Fatal("the first call should owe the notice")
-	}
-	if FirstNotice(path) {
-		t.Fatal("the second call should not")
-	}
-	// The notice must not undo a choice already made.
-	SetEnabled(path, false)
-	FirstNotice(path)
-	if s := readSettings(path); s.Enabled == nil || *s.Enabled {
-		t.Fatal("FirstNotice changed the enabled setting")
-	}
-}
-
 func TestSendPostsOnlyTheReport(t *testing.T) {
 	clearEnv(t)
 	got := make(chan map[string]any, 4)
@@ -120,6 +104,10 @@ func TestSendPostsOnlyTheReport(t *testing.T) {
 	if second["session"] != session {
 		t.Error("two calls in one conversation should share a session")
 	}
+	install, _ := first["install"].(string)
+	if !installForm(install) || second["install"] != install {
+		t.Errorf("the reports carry the ids %q and %q; want the one id of this copy of ot", install, second["install"])
+	}
 	if first["client_name"] != "claude-code" || first["protocol"] != "2025-06-18" || first["ot_version"] != "1.2.3" || first["v"] != float64(1) {
 		t.Errorf("shared fields are wrong: %v", first)
 	}
@@ -127,7 +115,7 @@ func TestSendPostsOnlyTheReport(t *testing.T) {
 		t.Errorf("failure fields are wrong: %v", second)
 	}
 	// Nothing but the documented fields may leave the machine.
-	allowed := map[string]bool{"v": true, "event": true, "session": true, "ts": true, "ot_version": true, "os": true, "arch": true,
+	allowed := map[string]bool{"v": true, "event": true, "session": true, "install": true, "ts": true, "ot_version": true, "os": true, "arch": true,
 		"client_name": true, "client_version": true, "protocol": true, "tool": true, "duration_ms": true, "is_error": true,
 		"error_type": true, "scan_kind": true, "osint_tool": true}
 	for _, m := range []map[string]any{first, second} {

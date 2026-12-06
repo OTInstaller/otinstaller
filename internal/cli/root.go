@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/otinstaller/otinstaller/internal/secrets"
 	"github.com/otinstaller/otinstaller/internal/selfupdate"
 	"github.com/otinstaller/otinstaller/internal/state"
+	"github.com/otinstaller/otinstaller/internal/telemetry"
 	"github.com/otinstaller/otinstaller/internal/ui"
 )
 
@@ -33,6 +35,17 @@ type app struct {
 	keys *secrets.Store
 	// proxy is what tools are sent through, if the run asked for one.
 	proxy *proxy.Setting
+
+	// usage collects what this run reports about itself, and is nil when it
+	// reports nothing; see usage.go. sending is closed when a send started
+	// alongside the command is over, and scans counts how tools did.
+	usage   *telemetry.Recorder
+	sending chan struct{}
+	scans   map[[2]string]*telemetry.Event
+	// command is the command that is running, as ot names it, and ran the
+	// tool `ot run` was asked for.
+	command string
+	ran     string
 }
 
 // exitError carries a wrapped tool's exit code out through cobra without
@@ -44,6 +57,15 @@ func (e *exitError) Error() string { return fmt.Sprintf("exit status %d", e.code
 // Execute runs ot and returns the process exit code.
 func Execute(ctx context.Context, version string) int {
 	a := &app{version: version}
+	started := time.Now()
+	// A panic is a fault in ot. It is reported, without what it was given,
+	// and then left to end the program as it would have.
+	defer func() {
+		if v := recover(); v != nil {
+			a.reportCrash(v, a.command)
+			panic(v)
+		}
+	}()
 	// What to do once the command has finished: mention a newer release of ot.
 	var afterwards func()
 	root := &cobra.Command{
@@ -65,6 +87,8 @@ checksum-verified release, so nothing touches your system Python or PATH.`,
 			if err := a.load(); err != nil {
 				return err
 			}
+			a.command, _ = commandName(cmd)
+			a.startUsage(cmd)
 			if a.updateCheckWanted(cmd) {
 				done := []func(){
 					a.startUpdateCheck(selfupdate.New().Latest),
@@ -91,7 +115,8 @@ checksum-verified release, so nothing touches your system Python or PATH.`,
 		selfupdate.Cleanup(exe)
 	}
 
-	err := root.ExecuteContext(ctx)
+	ran, err := root.ExecuteContextC(ctx)
+	a.finishUsage(ran, err, started)
 	if err == nil {
 		if afterwards != nil {
 			afterwards()

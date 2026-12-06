@@ -51,6 +51,10 @@ func Keys() string { return filepath.Join(Home(), "keys.json") }
 // Telemetry holds the choice made with `ot telemetry`.
 func Telemetry() string { return filepath.Join(Home(), "telemetry.json") }
 
+// TelemetryQueue holds the usage reports that have not been sent yet, one
+// to a line. `ot telemetry show` prints it.
+func TelemetryQueue() string { return filepath.Join(Home(), "telemetry-queue.jsonl") }
+
 // UpdateCheck remembers the newest release of ot seen, so it is looked up
 // at most once a day.
 func UpdateCheck() string { return filepath.Join(Home(), "update-check.json") }
