@@ -4,6 +4,12 @@ What changed in each release of `ot`, newest first. This file starts after 0.5.0
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.6.0
+
+Released on 6 December 2026.
+
 ### Scanning
 
 - `ot scan` takes two more kinds of target, an IP address and a URL, and seven more tools: dnsx, checkdmarc, ipinfo, cdncheck, httpx, tlsx and wafw00f. A domain scan now reads DNS records, SPF, DMARC and DNSSEC.
