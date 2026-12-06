@@ -24,6 +24,9 @@ const (
 // update. Then move the new key to the top and sign with it, and later drop
 // the old line. A key made with `go run ./tools/release -genkey <file>`
 // prints the line to add.
+//
+// install.sh and install.ps1 hold the first key as well, to check a release
+// with minisign. A test fails until they are changed with it.
 var releaseKeys = []string{
 	"RWT5VeoBBywTMPow0Dc/4CeS6sNoV1/a07J2ULzLbgLqtLK4JDfQcnTs", // 2026-12, first key
 }

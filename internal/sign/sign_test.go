@@ -3,6 +3,8 @@ package sign
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -135,6 +137,27 @@ func TestVerifyMinisignVector(t *testing.T) {
 func TestReleaseKeysParse(t *testing.T) {
 	if len(ReleaseKeys()) == 0 {
 		t.Fatal("no release key is listed, so no update could ever be accepted")
+	}
+}
+
+// The install scripts check a release with minisign where it is installed.
+// They hold the key themselves, and compare the signature's comment with the
+// version they asked for, so both must be what this package writes.
+func TestInstallScriptsCheckTheReleaseKey(t *testing.T) {
+	for _, c := range []struct{ file, key, comment string }{
+		{"install.sh", `KEY="` + releaseKeys[0] + `"`, `"` + ReleaseComment("$VERSION") + `"`},
+		{"install.ps1", `$key = '` + releaseKeys[0] + `'`, `"` + ReleaseComment("$version") + `"`},
+	} {
+		script, err := os.ReadFile(filepath.Join("..", "..", c.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(script, []byte(c.key)) {
+			t.Errorf("%s does not hold the key releases are signed with; it needs the line %s", c.file, c.key)
+		}
+		if !bytes.Contains(script, []byte(c.comment)) {
+			t.Errorf("%s does not compare the signature's comment with %s, so it would accept the signature of another release", c.file, c.comment)
+		}
 	}
 }
 
