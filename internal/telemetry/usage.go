@@ -403,7 +403,9 @@ func Crash(recovered any) Event {
 // sourceFile keeps the last two parts of a source path, "cli/scan.go". The
 // rest is where the code was built, which can name a person.
 func sourceFile(path string) string {
-	parts := strings.Split(filepath.ToSlash(path), "/")
+	// Both separators on every system: the path is the one of the machine
+	// that built ot, which need not be the kind of machine it runs on.
+	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' })
 	if len(parts) > 2 {
 		parts = parts[len(parts)-2:]
 	}
