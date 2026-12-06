@@ -122,6 +122,8 @@ Say in the pull request what each run printed.
 
 Run `gofmt`, `go vet ./...` and `go test ./...` before opening a pull request. Dependencies are kept to a minimum on purpose; please discuss a new one in an issue first.
 
+If someone who uses `ot` would notice the change, add a line for it under "Unreleased" in [CHANGELOG.md](CHANGELOG.md).
+
 ## Licence
 
 By contributing you agree that your contribution is licensed under the [Apache License 2.0](LICENSE), the licence of this project.
