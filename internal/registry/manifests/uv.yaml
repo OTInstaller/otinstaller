@@ -8,7 +8,7 @@ notes: Installed automatically the first time a Python tool needs it, unless uv 
 install:
   - method: github
     repo: astral-sh/uv
-    version: "0.13.12"
+    version: "0.13.13"
     bin: uv
     checksums: "sha256.sum"
     assets:
