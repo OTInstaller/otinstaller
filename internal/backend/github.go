@@ -62,7 +62,7 @@ func (g *github) Install(ctx context.Context, t *registry.Tool, m *registry.Meth
 		return nil, err
 	}
 	if !strings.EqualFold(got, want) {
-		return nil, fmt.Errorf("checksum mismatch for %s: release lists %s, download is %s; nothing was installed", asset, want, got)
+		return nil, &ChecksumError{fmt.Sprintf("checksum mismatch for %s: release lists %s, download is %s; nothing was installed", asset, want, got)}
 	}
 
 	dest := paths.ToolDir(t.Name, version)
@@ -136,6 +136,11 @@ func temporary(err error) bool {
 	if errors.As(err, &se) {
 		return se.code >= 500
 	}
+	// A server this run has already failed to reach is not asked again.
+	var ue *UnreachableError
+	if errors.As(err, &ue) && ue.known {
+		return false
+	}
 	// A file that cannot be written here will not be writable in a second.
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
@@ -186,7 +191,18 @@ func (g *github) get(ctx context.Context, url string) (*http.Response, error) {
 		resp, err = g.getOnce(ctx, url)
 		return err
 	})
-	return resp, err
+	return resp, g.gaveUp(url, err)
+}
+
+// gaveUp is called with the error a request ended in once it is no longer
+// tried. A server that could not be reached at all is remembered, so that
+// the rest of the run does not wait for it again.
+func (g *github) gaveUp(url string, err error) error {
+	var ue *UnreachableError
+	if errors.As(err, &ue) {
+		g.env.markDown(url, ue)
+	}
+	return err
 }
 
 func (g *github) getOnce(ctx context.Context, url string) (*http.Response, error) {
@@ -194,13 +210,16 @@ func (g *github) getOnce(ctx context.Context, url string) (*http.Response, error
 	if err != nil {
 		return nil, err
 	}
+	if down := g.env.Down(url); down != nil {
+		return nil, down
+	}
 	req.Header.Set("User-Agent", "ot-cli")
 	if g.env.GitHubToken != "" && strings.HasPrefix(url, g.env.GitHubAPI) {
 		req.Header.Set("Authorization", "Bearer "+g.env.GitHubToken)
 	}
 	resp, err := g.env.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, unreachable(ctx, url, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
@@ -242,7 +261,7 @@ func (g *github) download(ctx context.Context, url, path, label string) (string,
 		sum, err = g.downloadOnce(ctx, url, path, label)
 		return err
 	})
-	return sum, err
+	return sum, g.gaveUp(url, err)
 }
 
 func (g *github) downloadOnce(ctx context.Context, url, path, label string) (string, error) {
@@ -256,18 +275,39 @@ func (g *github) downloadOnce(ctx context.Context, url, path, label string) (str
 		return "", err
 	}
 	h := sha256.New()
+	// A write that fails is a fault of this machine's disk, a read that
+	// fails one of the network: the two are told apart for the report.
+	file := &failingWriter{w: out}
 	var body io.Reader = resp.Body
 	if g.env.Progress != nil {
 		body = &progressReader{r: resp.Body, total: resp.ContentLength, label: label, fn: g.env.Progress}
 	}
-	_, err = io.Copy(io.MultiWriter(out, h), body)
+	_, err = io.Copy(io.MultiWriter(file, h), body)
 	if cerr := out.Close(); err == nil {
-		err = cerr
+		err, file.err = cerr, cerr
 	}
 	if err != nil {
-		return "", fmt.Errorf("downloading %s: %w", label, err)
+		err = fmt.Errorf("downloading %s: %w", label, err)
+		if file.err == nil && ctx.Err() == nil {
+			err = &kindError{"network", err}
+		}
+		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// failingWriter remembers whether a write failed.
+type failingWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (f *failingWriter) Write(b []byte) (int, error) {
+	n, err := f.w.Write(b)
+	if err != nil {
+		f.err = err
+	}
+	return n, err
 }
 
 type progressReader struct {

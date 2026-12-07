@@ -274,7 +274,11 @@ These are the events, by the name in their `event` field:
 
 Every event holds `id` (random, so that an event sent twice is counted once), `event`, `run` (the random id of this run), `install` (the random id of this copy of `ot`), `ts` (the time), `ot_version`, and `ci` when the `CI` variable is set. The request that carries them adds the system and processor `ot` runs on.
 
-An event about something that failed holds `status` `failed` and two fields that say what kind of failure it was: `error_type`, one of a fixed list such as `network`, `checksum`, `not_found`, `timeout` or `permission`, and `error_chain`, the Go types of the error, such as `*url.Error>*net.OpError`, with an HTTP status or an exit code where there is one. Neither is the error's message, which can name a target or a path.
+An event about something that failed holds `status` `failed` and two fields that say what kind of failure it was: `error_type`, one of a fixed list such as `network`, `checksum`, `not_found`, `timeout`, `permission`, `usage` or `build_failed`, and `error_chain`, the Go types of the error, such as `*url.Error>*net.OpError`, with an HTTP status or an exit code where there is one, and for a command `ot` ran to install a tool the step it was, in a word of `ot`'s own such as `uv-tool-install`. Neither is the error's message, which can name a target or a path.
+
+When `uv` fails, `ot` reads what it printed, on your machine, to tell you why in plain words, and keeps one word for the report: `network`, `tls`, `python_missing`, `build_failed`, `unsatisfiable`, `permission`, `in_use`, `disk_full`, `uv_usage`, or `subprocess` when it cannot tell. What `uv` printed is never part of a report.
+
+One cause is reported once. If a server cannot be reached, or `uv` cannot be installed, the event of the tool it was found on says so; the tools `ot` then leaves alone have no event, and the `command` event has the status `exit` and names no cause a second time. A `command` event names a cause of its own only when no other event of the run does.
 
 `ot mcp` reports in the same way and under the same switches: the MCP tool that was called, how long it took, whether it failed and with which `error_type`, the kind of a scan, the registry name of a tool that was run, the agent's name, and the version and system of `ot`. Its reports carry a random id that lasts one conversation, and the same `install` id.
 
@@ -285,7 +289,7 @@ The code is [`internal/telemetry`](internal/telemetry), [`internal/cli/usage.go`
 Everything lives under `~/.ot` (override with `OT_HOME`).
 
 - **GitHub release:** `ot` downloads the prebuilt binary for your platform and checks its SHA-256 against a hash pinned in the manifest or, failing that, the checksum list published with the release. A mismatch or a missing checksum installs nothing.
-- **uv:** Python tools each get their own virtual environment under `~/.ot/uv`, separate from your system Python and your own `uv` tools. If `uv` is not on your `PATH`, `ot` installs its own copy first.
+- **uv:** Python tools each get their own virtual environment under `~/.ot/uv`, separate from your system Python and your own `uv` tools. If `uv` is not on your `PATH`, `ot` installs its own copy first. `uv` needs to reach pypi.org and files.pythonhosted.org, and github.com when it has to download a Python.
 - **Python source:** a few tools, such as spiderfoot and recon-ng, are published only as source code. `ot` downloads the pinned tag's source archive, checks it against a SHA-256 recorded in the manifest, and gives it its own virtual environment under `~/.ot/tools`.
 - **System package:** `ot` uses a tool that is already on your `PATH`. Otherwise it shows the `winget`, `brew`, `apt`, ... command and asks before running it. `ot remove` never uninstalls a system package.
 - **Docker:** a fallback for platforms with no native build, chosen with `--method docker`.

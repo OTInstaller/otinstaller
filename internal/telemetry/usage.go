@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -438,6 +439,11 @@ func ErrorChain(err error) string {
 			name = "*exec.ExitError:" + strconv.Itoa(v.ExitCode())
 		case interface{ HTTPStatus() int }:
 			name += ":" + strconv.Itoa(v.HTTPStatus())
+		case interface{ ChainDetail() string }:
+			// A word of ot's own for the step that failed, such as "uv-venv".
+			if d := v.ChainDetail(); chainDetail.MatchString(d) {
+				name += ":" + d
+			}
 		}
 		switch name {
 		// What fmt.Errorf and errors.New make says nothing about the kind.
@@ -461,16 +467,39 @@ func ErrorChain(err error) string {
 	return clip(strings.Join(parts, ">"), 160)
 }
 
+// chainDetail is the form of a step's name in an error chain: a word ot
+// wrote, never anything read from a tool or typed by the user.
+var chainDetail = regexp.MustCompile(`^[a-z][a-z0-9-]{0,23}$`)
+
+// kindForm is the form of a kind an error names for itself.
+var kindForm = regexp.MustCompile(`^[a-z][a-z0-9_]{0,23}$`)
+
 // Kind puts a failed command into one of a few groups, finer than
 // ErrorType where the command is not an MCP call.
+//
+// What an error is decides its kind before what it says does. The message
+// of a failed install holds what the installer printed, and the message of
+// a refused target holds the target, so a word found in either says nothing
+// about the kind: uv printing "Downloading numpy" before a build failed is
+// not a network failure. An error that knows its own kind (ErrorKind) is
+// believed first, then the Go types in it, and the message is read only
+// when it is ot's own from start to end.
 func Kind(err error) string {
 	if err == nil {
 		return ""
 	}
-	if t := ErrorType(err); t != "Error" {
-		return t
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
 	}
-	msg := strings.ToLower(err.Error())
+	var own interface{ ErrorKind() string }
+	if errors.As(err, &own) {
+		if k := own.ErrorKind(); kindForm.MatchString(k) {
+			return k
+		}
+	}
 	var netErr net.Error
 	var urlErr *url.Error
 	var exit *exec.ExitError
@@ -485,16 +514,27 @@ func Kind(err error) string {
 		return "network"
 	}
 	switch {
+	case errors.As(err, &exit):
+		// Another program failed. Its output may be in the message, so the
+		// message is not read.
+		return "subprocess"
+	case errors.As(err, &urlErr), errors.As(err, &netErr):
+		return "network"
+	}
+	if t := ErrorType(err); t != "Error" {
+		return t
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
 	case strings.Contains(msg, "interrupted"):
 		return "cancelled"
 	case strings.Contains(msg, "checksum mismatch"), strings.Contains(msg, "signature"):
 		return "checksum"
-	case errors.As(err, &urlErr), errors.As(err, &netErr), strings.Contains(msg, "http "), strings.Contains(msg, "download"):
+	case strings.Contains(msg, "downloading "), strings.Contains(msg, ": http "):
 		return "network"
-	case errors.As(err, &exit):
-		return "subprocess"
 	case strings.Contains(msg, "unknown command"), strings.Contains(msg, "unknown flag"), strings.Contains(msg, "unknown shorthand"),
-		strings.Contains(msg, "arg(s)"), strings.Contains(msg, "not both"), strings.Contains(msg, "flag needs an argument"):
+		strings.Contains(msg, "arg(s)"), strings.Contains(msg, "not both"), strings.Contains(msg, "flag needs an argument"),
+		strings.Contains(msg, "invalid argument"):
 		return "usage"
 	case strings.Contains(msg, "no install method"), strings.Contains(msg, "not available for"), strings.Contains(msg, "cannot be installed on"):
 		return "unsupported"

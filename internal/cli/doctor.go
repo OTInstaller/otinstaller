@@ -27,7 +27,7 @@ func (a *app) doctorCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if a.doctor(cmd.Context()) > 0 {
-				return &exitError{1}
+				return &exitError{code: 1}
 			}
 			return nil
 		},

@@ -221,7 +221,7 @@ func TestACommandIsReportedByNameFlagsAndOutcome(t *testing.T) {
 
 	// A wrapped tool that exits with a status of its own is not ot failing.
 	a.ran = "sherlock"
-	a.finishUsage(command("run"), &exitError{3}, time.Now())
+	a.finishUsage(command("run"), &exitError{code: 3}, time.Now())
 	if got := waiting(); got[0].Status != telemetry.StExit || got[0].ErrorType != "" || got[0].Tool != "sherlock" {
 		t.Errorf("a tool's own exit status was reported as %+v", got[0])
 	}

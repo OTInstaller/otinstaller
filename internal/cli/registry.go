@@ -54,7 +54,7 @@ covers platforms other than the one it runs on.`,
 				return nil
 			}
 			info("\n%s %d problem(s) in %d manifest(s)", ui.Fail(), len(problems), len(tools))
-			return &exitError{1}
+			return &exitError{code: 1}
 		},
 	}
 	cmd.AddCommand(a.registryUpdateCmd(), check)

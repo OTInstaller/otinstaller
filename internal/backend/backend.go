@@ -73,6 +73,9 @@ type Env struct {
 	LookPath func(name string) (string, error)
 	Run      func(ctx context.Context, env []string, name string, args ...string) error
 	RunQuiet func(ctx context.Context, env []string, name string, args ...string) (string, error)
+
+	// net remembers the servers this run could not reach; see errors.go.
+	net *netState
 }
 
 // NewEnv returns the Env for the real machine.
@@ -87,6 +90,7 @@ func NewEnv() *Env {
 		PyPIURL:     "https://pypi.org",
 		GitHubToken: os.Getenv("GITHUB_TOKEN"),
 		Stderr:      os.Stderr,
+		net:         &netState{},
 	}
 	e.LookPath = e.lookPath
 	e.SavedPath = savedPathDirs

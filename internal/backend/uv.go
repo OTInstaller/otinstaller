@@ -52,7 +52,7 @@ func (u *uv) Install(ctx context.Context, t *registry.Tool, m *registry.Method, 
 	out, err := u.env.RunQuiet(ctx, uvEnv(), uvBin, args...)
 	stop()
 	if err != nil {
-		return nil, fmt.Errorf("uv tool install %s failed (%w):\n%s", spec, err, indent(out))
+		return nil, commandError(ctx, "uv-tool-install", "uv tool install "+spec, out, err)
 	}
 	bin := filepath.Join(paths.UVBin(), u.env.exe(m.Bin))
 	if _, err := os.Stat(bin); err != nil {
@@ -73,7 +73,7 @@ func (u *uv) Remove(ctx context.Context, inst *state.Installed) error {
 		return err
 	}
 	if out, err := u.env.RunQuiet(ctx, uvEnv(), uvBin, "tool", "uninstall", inst.Package); err != nil {
-		return fmt.Errorf("uv tool uninstall %s failed (%w):\n%s", inst.Package, err, indent(out))
+		return commandError(ctx, "uv-tool-uninstall", "uv tool uninstall "+inst.Package, out, err)
 	}
 	return nil
 }

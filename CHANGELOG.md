@@ -4,7 +4,21 @@ What changed in each release of `ot`, newest first. This file starts after 0.5.0
 
 ## Unreleased
 
-Nothing yet.
+### Installing tools
+
+- When a server cannot be reached at all (no route, a name that does not resolve, a refused connection, a dead proxy), `ot install` says so once, with the server's name and what to check, and leaves alone the tools that need the same server. It used to try every tool, wait through three attempts for each, and try to install `uv` again for every Python tool.
+- The same when `uv` cannot connect to the Python package index: the first Python tool says so, and the rest are not tried.
+- When `uv` fails, `ot` says why in plain words under what `uv` printed: no connection, a certificate `uv` does not trust, no Python to run the tool on, a package that had to be compiled, a `uv` older than `ot` expects, a file in use, a full disk.
+- sherlock is installed on Python 3.13. On a machine without Python, `uv` chose 3.15, for which a package sherlock needs has no ready-made build, so the install tried to compile it and failed where there is no C compiler.
+- An install of several tools ends with one line that names the ones that failed and one that names the ones not tried, where it ended with `error:` and the same names again.
+
+### Usage reports
+
+- **Changed:** a failure has the same `error_type` every time. It was worked out from the words of the error message, which for a failed install hold what `uv` printed: the same failed build was `network` when `uv` had downloaded a package on the way and `subprocess` when it had not. It is now worked out from what the error is.
+- **Changed:** a failed `uv` is reported with one word for why, worked out on your machine from what `uv` printed: `network`, `tls`, `python_missing`, `build_failed`, `unsatisfiable`, `permission`, `in_use`, `disk_full`, `uv_usage`, or `subprocess`. `error_chain` also names the step, such as `uv-tool-install` or `uv-venv`. What `uv` printed is still never reported.
+- **Changed:** one cause is reported once. A run that could not reach GitHub reported a failure for every tool, one for `uv` for every Python tool, and one more for the command. It now reports the first.
+- A command that failed because of how it was called (`ot scan` with no target or one `ot` cannot read, a tool that does not scan that kind, `ot install` with no names and no terminal, a category or a list file that does not exist) is reported as `usage`, and a name `ot` does not know as `validation`. These were reported as `Error`, with nothing to tell them from a fault of `ot`'s.
+- `ot install` of names `ot` does not know reported that the command failed and not why. It now does.
 
 ## 0.6.0
 
