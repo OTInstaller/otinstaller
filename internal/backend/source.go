@@ -67,7 +67,7 @@ func (s *source) Install(ctx context.Context, t *registry.Tool, m *registry.Meth
 		return nil, err
 	}
 	if !strings.EqualFold(got, m.SourceSHA256) {
-		return nil, fmt.Errorf("checksum mismatch for %s: the manifest pins %s, the download is %s; nothing was installed", label, m.SourceSHA256, got)
+		return nil, &ChecksumError{fmt.Sprintf("checksum mismatch for %s: the manifest pins %s, the download is %s; nothing was installed", label, m.SourceSHA256, got)}
 	}
 
 	dest := paths.ToolDir(t.Name, version)
@@ -114,8 +114,10 @@ func (s *source) Install(ctx context.Context, t *registry.Tool, m *registry.Meth
 	if m.Python != "" {
 		args = append(args, "--python", m.Python)
 	}
+	step := "uv-venv"
 	out, err := s.env.RunQuiet(ctx, nil, uvBin, args...)
 	if err == nil {
+		step = "uv-pip-install"
 		args = []string{"pip", "install", "--quiet", "--compile-bytecode", "--python", python, "-r", filepath.Join(dest, filepath.FromSlash(m.RequirementsFile()))}
 		if len(m.BuildConstraints) > 0 {
 			bc := filepath.Join(tmp, "build-constraints.txt")
@@ -124,13 +126,15 @@ func (s *source) Install(ctx context.Context, t *registry.Tool, m *registry.Meth
 			}
 		}
 		args = append(args, m.With...)
-		if err == nil {
-			out, err = s.env.RunQuiet(ctx, nil, uvBin, args...)
+		if err != nil {
+			stop()
+			return nil, err
 		}
+		out, err = s.env.RunQuiet(ctx, nil, uvBin, args...)
 	}
 	stop()
 	if err != nil {
-		return nil, fmt.Errorf("setting up the Python environment for %s failed (%w):\n%s", t.Name, err, indent(out))
+		return nil, commandError(ctx, step, "setting up the Python environment for "+t.Name, out, err)
 	}
 	if _, err := os.Stat(python); err != nil {
 		return nil, fmt.Errorf("uv did not create %s", python)

@@ -46,11 +46,21 @@ type app struct {
 	// tool `ot run` was asked for.
 	command string
 	ran     string
+
+	// uvFailed is why uv could not be had in this run, once that is known:
+	// it is not tried again for every Python tool. uvOffline is the failure
+	// of a uv that could not connect to anything. See failures.go.
+	uvFailed  *notTried
+	uvOffline *backend.CommandError
 }
 
 // exitError carries a wrapped tool's exit code out through cobra without
-// printing an error message of ot's own.
-type exitError struct{ code int }
+// printing an error message of ot's own. cause is set when ot has printed
+// why the command failed and nothing else in the run's report says so.
+type exitError struct {
+	code  int
+	cause error
+}
 
 func (e *exitError) Error() string { return fmt.Sprintf("exit status %d", e.code) }
 
@@ -167,7 +177,7 @@ func (a *app) tool(name string) (*registry.Tool, error) {
 	if s := a.reg.Suggest(name); len(s) > 0 {
 		msg += "; did you mean " + strings.Join(s, ", ") + "?"
 	}
-	return nil, errors.New(msg + "\nRun `ot list` to see every tool.")
+	return nil, &kindError{"validation", errors.New(msg + "\nRun `ot list` to see every tool.")}
 }
 
 // ensureUV finds a uv executable, installing ot's own copy if there is none.
@@ -180,9 +190,17 @@ func (a *app) ensureUV(ctx context.Context) (string, error) {
 	if p, err := a.env.LookPath("uv"); err == nil {
 		return p, nil
 	}
+	// One try a run: a uv that could not be installed for the first Python
+	// tool cannot be installed for the next one either.
+	if a.uvFailed != nil {
+		return "", a.uvFailed
+	}
 	inst, err := a.install(ctx, "uv", installOpts{})
 	if err != nil {
-		return "", fmt.Errorf("installing uv, which Python tools need, failed: %w", err)
+		if !errors.As(err, &a.uvFailed) {
+			a.uvFailed = &notTried{"uv, which Python tools need, could not be installed", err}
+		}
+		return "", a.uvFailed
 	}
 	return inst.Bin, nil
 }

@@ -149,7 +149,7 @@ Cases are stored on this machine only, in ~/.ot/cases.`,
 				info("%s case %s removed", ui.OK(), ui.Bold(name))
 			}
 			if failed > 0 {
-				return &exitError{1}
+				return &exitError{code: 1}
 			}
 			return nil
 		},
@@ -221,7 +221,7 @@ or is gone, so a scheduled job can act on a change:
 				}
 			}
 			if diffExit && changed > 0 {
-				return &exitError{1}
+				return &exitError{code: 1}
 			}
 			return nil
 		},

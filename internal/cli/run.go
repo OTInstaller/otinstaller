@@ -71,7 +71,7 @@ func (a *app) run(cmd *cobra.Command, name string, args []string) error {
 				return err
 			}
 			if !ok {
-				return errors.New("cancelled")
+				return &kindError{"cancelled", errors.New("cancelled")}
 			}
 		}
 		if inst, err = a.install(cmd.Context(), t.Name, installOpts{}); err != nil {
@@ -117,7 +117,7 @@ func (a *app) run(cmd *cobra.Command, name string, args []string) error {
 	err = c.Run()
 	var xe *exec.ExitError
 	if errors.As(err, &xe) {
-		return &exitError{xe.ExitCode()}
+		return &exitError{code: xe.ExitCode()}
 	}
 	if err != nil {
 		return fmt.Errorf("starting %s: %w", t.Name, err)

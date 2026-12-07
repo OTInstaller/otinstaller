@@ -177,12 +177,13 @@ they are used. Everything else looks the target up in public sources.
 			if file != "" {
 				var err error
 				if lines, err = readTargets(file, cmd.InOrStdin()); err != nil {
-					return err
+					return usageErr(err)
 				}
 			}
 			targets, err := scanTargets(args, lines)
 			if err != nil {
-				return err
+				// No target, or one ot cannot read: the user's to put right.
+				return usageErr(err)
 			}
 			if err := a.useProxy(cmd); err != nil {
 				return err
@@ -198,9 +199,9 @@ they are used. Everything else looks the target up in public sources.
 				if err != nil {
 					// The tools asked for may show that the kind was misread.
 					if t.also != "" {
-						return fmt.Errorf("%w. %s was read as %s; to scan it as %s, run `ot scan %s %s`", err, t.target, scan.Noun(t.kind), scan.Noun(t.also), t.also, t.target)
+						return usagef("%w. %s was read as %s; to scan it as %s, run `ot scan %s %s`", err, t.target, scan.Noun(t.kind), scan.Noun(t.also), t.also, t.target)
 					}
-					return err
+					return usageErr(err)
 				}
 				byKind[t.kind] = adapters
 				wanted = append(wanted, adapters...)
@@ -224,11 +225,11 @@ they are used. Everything else looks the target up in public sources.
 			// Check where results will go before spending minutes scanning.
 			if caseName != "" {
 				if err := cases.ValidName(caseName); err != nil {
-					return err
+					return usageErr(err)
 				}
 			}
 			if output != "" && !hasFold(export.Formats, filepath.Ext(output)) && !strings.EqualFold(filepath.Ext(output), ".htm") {
-				return fmt.Errorf("cannot tell the format of %q: use a name ending in %s", output, strings.Join(export.Formats, ", "))
+				return usagef("cannot tell the format of %q: use a name ending in %s", output, strings.Join(export.Formats, ", "))
 			}
 			ready, err := a.readyAdapters(cmd.Context(), wanted, install)
 			if err != nil {
@@ -371,10 +372,10 @@ they are used. Everything else looks the target up in public sources.
 				info("%s Wrote %s", ui.OK(), output)
 			}
 			if cmd.Context().Err() != nil {
-				return errors.New("interrupted; the results above are partial")
+				return &kindError{"cancelled", errors.New("interrupted; the results above are partial")}
 			}
 			if !worked {
-				return &exitError{1} // each failure is already printed
+				return &exitError{code: 1} // each failure is already printed
 			}
 			return nil
 		},
@@ -493,10 +494,17 @@ func (a *app) readyAdapters(ctx context.Context, adapters []*scan.Adapter, insta
 			install = ok
 		}
 		if install || a.yes {
+			var run installRun
 			for _, name := range missing {
 				if _, err := a.install(ctx, name, installOpts{}); err != nil {
-					info("%s %v", ui.Fail(), err)
+					if ctx.Err() != nil {
+						return nil, &kindError{"cancelled", errors.New("interrupted")}
+					}
+					run.fail(name, err)
 				}
+			}
+			if len(run.skipped) > 0 {
+				info("%s Not tried, for a reason given above: %s", ui.Dim("-"), strings.Join(run.skipped, ", "))
 			}
 		} else {
 			info("%s Skipping %s (not installed). Add --install, or run `ot install %s`.", ui.Warn(), list, strings.Join(missing, " "))
@@ -524,9 +532,9 @@ func (a *app) readyAdapters(ctx context.Context, adapters []*scan.Adapter, insta
 // "the tools ...".
 func (a *app) noTools(which string) error {
 	if a.proxy != nil {
-		return fmt.Errorf("none of the tools %s are both installed and able to go through the proxy", which)
+		return &kindError{"not_installed", fmt.Errorf("none of the tools %s are both installed and able to go through the proxy", which)}
 	}
-	return fmt.Errorf("none of the tools %s are installed", which)
+	return &kindError{"not_installed", fmt.Errorf("none of the tools %s are installed", which)}
 }
 
 // activeTools names the tools among the adapters that send traffic to

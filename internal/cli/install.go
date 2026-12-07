@@ -38,8 +38,16 @@ func (a *app) install(ctx context.Context, name string, o installOpts) (_ *state
 	started := time.Now()
 	ev := telemetry.Event{Event: telemetry.EvToolInstall, Action: "install", Pin: "pin"}
 	defer func() {
-		if ev.Event != "" {
-			a.reportTool(ev, t, err, started)
+		// An install that was not started, or that stopped at something
+		// another install of this run failed on, has nothing of its own to
+		// report: the cause is in that install's event.
+		var nt *notTried
+		if ev.Event == "" || errors.As(err, &nt) {
+			return
+		}
+		a.reportTool(ev, t, err, started)
+		if err != nil {
+			err = &reported{err}
 		}
 	}()
 
@@ -50,6 +58,9 @@ func (a *app) install(ctx context.Context, name string, o installOpts) (_ *state
 	ev.Method = m.Method
 	b, err := backend.For(m.Method, a.env)
 	if err != nil {
+		return nil, err
+	}
+	if err := a.blocked(t, m); err != nil {
 		return nil, err
 	}
 
@@ -97,6 +108,15 @@ func (a *app) install(ctx context.Context, name string, o installOpts) (_ *state
 	}
 	inst, err := b.Install(ctx, t, m, version)
 	if err != nil {
+		// A uv that could not connect at all will not for the next tool.
+		var ce *backend.CommandError
+		if errors.As(err, &ce) && ce.Unreachable && a.uvOffline == nil {
+			a.uvOffline = ce
+		}
+		var nt *notTried
+		if errors.As(err, &nt) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("installing %s: %w", t.Name, err)
 	}
 	inst.InstalledAt = time.Now().UTC()
@@ -164,14 +184,14 @@ the first.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all {
 				if len(args) > 0 || category != "" || from != "" {
-					return errors.New("use --all or name tools, not both")
+					return usageErr(errors.New("use --all or name tools, not both"))
 				}
 				args = a.installableHere()
 			}
 			if from != "" {
 				lines, err := readList(from, cmd.InOrStdin(), "tools")
 				if err != nil {
-					return err
+					return usageErr(err)
 				}
 				args = append(args, lines...)
 			}
@@ -191,40 +211,40 @@ the first.`,
 			}
 			wanted, err := installList(args)
 			if err != nil {
-				return err
+				return usageErr(err)
 			}
 			args = args[:0]
 			for _, w := range wanted {
 				args = append(args, w.name)
 			}
 			if o.version != "" && len(args) > 1 {
-				return errors.New("--version applies to one tool; write tool@version to give each its own")
+				return usageErr(errors.New("--version applies to one tool; write tool@version to give each its own"))
 			}
 			if o.version != "" && o.latest {
-				return errors.New("use --version or --latest, not both")
+				return usageErr(errors.New("use --version or --latest, not both"))
 			}
-			var failed []string
+			for _, w := range wanted {
+				if w.version != "" && (o.version != "" || o.latest) {
+					return usagef("%s@%s names a version, and so does --version or --latest: use one", w.name, w.version)
+				}
+			}
+			run := installRun{total: len(wanted)}
 			for _, w := range wanted {
 				name, opts := w.name, o
 				if w.version != "" {
-					if o.version != "" || o.latest {
-						return fmt.Errorf("%s@%s names a version, and so does --version or --latest: use one", w.name, w.version)
-					}
 					opts.version = w.version
 				}
 				if _, err := a.install(cmd.Context(), name, opts); err != nil {
 					if cmd.Context().Err() != nil {
-						return errors.New("interrupted")
+						return &kindError{"cancelled", errors.New("interrupted")}
 					}
-					info("%s %v", ui.Fail(), err)
-					failed = append(failed, name)
+					run.fail(name, err)
 				}
 			}
-			if len(failed) > 0 {
-				if len(args) == 1 {
-					return &exitError{1} // the reason is already printed
-				}
-				return fmt.Errorf("%d of %d tools failed to install: %s", len(failed), len(args), strings.Join(failed, ", "))
+			// Each failure is printed where it happened, with its reason.
+			if run.any() {
+				run.summary()
+				return run.err()
 			}
 			info("\nRun a tool with %s", ui.Bold("ot run "+args[0]+" --help"))
 			return nil
@@ -270,6 +290,7 @@ instead. With no tool names, every installed tool is considered.`,
 				return nil
 			}
 			var failed []string
+			var run installRun
 			pending := 0
 			for _, name := range names {
 				inst := a.st.Get(strings.ToLower(name))
@@ -292,18 +313,26 @@ instead. With no tool names, every installed tool is considered.`,
 					info("%s %s %s → %s", ui.Yellow("↑"), ui.Bold(inst.Name), inst.Version, ui.Green(target))
 				default:
 					if _, err := a.install(cmd.Context(), inst.Name, installOpts{method: inst.Method, version: target}); err != nil {
-						info("%s %v", ui.Fail(), err)
-						failed = append(failed, inst.Name)
+						if cmd.Context().Err() != nil {
+							return &kindError{"cancelled", errors.New("interrupted")}
+						}
+						run.fail(inst.Name, err)
 					}
 				}
 			}
 			if check && pending > 0 {
 				info("\n%d update(s) available. Run the same command without --check to install.", pending)
 			}
-			if len(failed) > 0 {
-				return fmt.Errorf("could not update: %s", strings.Join(failed, ", "))
+			if len(run.skipped) > 0 {
+				info("%s Not tried, for a reason given above: %s", ui.Dim("-"), strings.Join(run.skipped, ", "))
 			}
-			return nil
+			if len(failed) > 0 {
+				// A tool that is not installed, or whose newest version could
+				// not be looked up, has no event of its own to say why.
+				return fmt.Errorf("could not update: %s", strings.Join(append(failed, run.failed...), ", "))
+			}
+			// A failed update has been printed and has its own event.
+			return run.err()
 		},
 	}
 	cmd.Flags().BoolVar(&latest, "latest", false, "use each tool's newest upstream release instead of the registry pin")
@@ -361,7 +390,7 @@ func (a *app) removeCmd() *cobra.Command {
 				}
 			}
 			if len(failed) > 0 {
-				return &exitError{1}
+				return &exitError{code: 1}
 			}
 			return nil
 		},
@@ -413,7 +442,7 @@ func (a *app) remove(ctx context.Context, name string) error {
 // pickTools lets the user choose tools to install from an interactive list.
 func (a *app) pickTools() ([]string, error) {
 	if !a.env.Interactive {
-		return nil, errors.New("name the tools to install, such as `ot install sherlock`; `ot list` shows them all")
+		return nil, usageErr(errors.New("name the tools to install, such as `ot install sherlock`; `ot list` shows them all"))
 	}
 	tools := a.reg.All()
 	items := make([]ui.PickItem, len(tools))
@@ -424,6 +453,9 @@ func (a *app) pickTools() ([]string, error) {
 		}
 	}
 	chosen, err := ui.Pick("Choose tools to install", items)
+	if errors.Is(err, ui.ErrCancelled) {
+		return nil, &kindError{"cancelled", err}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -502,9 +534,9 @@ func (a *app) inCategory(category string) ([]string, error) {
 	}
 	switch {
 	case !known:
-		return nil, fmt.Errorf("no tool is in the category %q. The categories are: %s", category, strings.Join(a.categories(), ", "))
+		return nil, usagef("no tool is in the category %q. The categories are: %s", category, strings.Join(a.categories(), ", "))
 	case len(names) == 0:
-		return nil, fmt.Errorf("none of the tools in the category %q can be installed on %s/%s", category, a.env.OS, a.env.Arch)
+		return nil, &kindError{"unsupported", fmt.Errorf("none of the tools in the category %q can be installed on %s/%s", category, a.env.OS, a.env.Arch)}
 	}
 	return names, nil
 }

@@ -125,8 +125,15 @@ func (a *app) finishUsage(cmd *cobra.Command, err error, started time.Time) {
 		Status: telemetry.StOK, DurationMS: time.Since(started).Milliseconds(),
 	}
 	var exit *exitError
+	var rep *reported
 	switch {
-	case errors.As(err, &exit):
+	case errors.As(err, &exit) && exit.cause != nil:
+		// ot printed why the command failed, and no other event of the run
+		// says so: an install of tools ot does not know, for one.
+		e.Status, e.ErrorType, e.ErrorChain = telemetry.StFailed, telemetry.Kind(exit.cause), telemetry.ErrorChain(exit.cause)
+	case errors.As(err, &exit), errors.As(err, &rep):
+		// rep: the command stopped at an install that failed, and that
+		// install's own event names the cause. It is not named twice.
 		// The command ended with a status of its own choosing and no error
 		// of ot's: a wrapped tool's exit status, `ot doctor` finding a
 		// problem, `ot case diff --exit-code` finding a change, or an

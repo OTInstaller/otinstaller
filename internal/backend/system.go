@@ -99,14 +99,14 @@ func (s *system) Install(ctx context.Context, t *registry.Tool, m *registry.Meth
 	line := strings.Join(argv, " ")
 	if !s.env.Yes {
 		if !s.env.Interactive {
-			return nil, fmt.Errorf("%s is installed system-wide with:\n\n    %s\n\nRun that yourself, or re-run with --yes to let ot run it", t.Name, line)
+			return nil, &kindError{"usage", fmt.Errorf("%s is installed system-wide with:\n\n    %s\n\nRun that yourself, or re-run with --yes to let ot run it", t.Name, line)}
 		}
 		ok, err := s.env.Confirm(fmt.Sprintf("%s is installed system-wide. Run `%s`?", t.Name, line))
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
-			return nil, errors.New("cancelled")
+			return nil, &kindError{"cancelled", errors.New("cancelled")}
 		}
 	}
 	s.env.logf("running %s", line)

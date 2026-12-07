@@ -214,7 +214,7 @@ reads one line from stdin when input is piped.`,
 				info("%s %s removed", ui.OK(), ui.Bold(name))
 			}
 			if missing > 0 {
-				return &exitError{1}
+				return &exitError{code: 1}
 			}
 			return nil
 		},
