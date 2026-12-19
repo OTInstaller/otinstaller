@@ -24,7 +24,7 @@ Windows (PowerShell):
 irm https://otinstaller.com/install.ps1 | iex
 ```
 
-Both scripts download the build for your platform from otinstaller.com and verify its SHA-256 checksum before installing. `OT_VERSION` picks a version and `OT_INSTALL_DIR` the location.
+Both scripts download the build for your platform from otinstaller.com and verify its SHA-256 checksum before installing. `OT_VERSION` picks a version and `OT_INSTALL_DIR` the location (default `~/.local/bin`, or `%LOCALAPPDATA%\Programs\ot` on Windows). `install.ps1` adds that directory to your user `PATH` unless `OT_NO_MODIFY_PATH=1`; `install.sh` only tells you to.
 
 The checksum list of every release is signed. Where [minisign](https://jedisct1.github.io/minisign/) is installed, the scripts also check that signature against the release key, and that it is the signature of the version they asked for, before they trust the list. Without minisign they say nothing and install as before, trusting the list because it came from otinstaller.com over HTTPS. `OT_REQUIRE_SIGNATURE=1` makes them install nothing unless the signature was checked.
 
@@ -352,7 +352,7 @@ go test ./...
 go vet ./...
 ```
 
-CI also runs `staticcheck` for the code of each platform and `govulncheck`, which reports known vulnerabilities in the modules and in the Go release that `go.mod` names. When it reports one in the Go release, raise the `go` line.
+CI also checks `gofmt -l .`, runs the tests with `-race` on Linux, and runs `staticcheck` for the code of each platform and `govulncheck`, which reports known vulnerabilities in the modules and in the Go release that `go.mod` names. When it reports one in the Go release, raise the `go` line.
 
 Three things guard against a tool changing under `ot`:
 

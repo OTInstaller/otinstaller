@@ -14,6 +14,7 @@ Please include the version of `ot` (`ot --version`), your operating system, and 
 - Anything that makes `ot` install or run something other than what a manifest pins.
 - The install scripts (`install.sh`, `install.ps1`).
 - How API keys are stored and passed to tools (`ot keys`).
+- `--proxy` and `--tor`: a tool `ot` starts sending traffic around the proxy (`internal/proxy`).
 - `ot mcp`: an agent getting past `--allow-active` or `--allow-install`, or reaching more than the listed tools.
 - What `ot` reports about its own use, if a report ever holds more than the README says, or is sent when the README says none is.
 
