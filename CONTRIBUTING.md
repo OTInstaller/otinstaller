@@ -122,6 +122,8 @@ Say in the pull request what each run printed.
 
 Run `gofmt`, `go vet ./...` and `go test ./...` before opening a pull request. Dependencies are kept to a minimum on purpose; please discuss a new one in an issue first.
 
+Some tests read the README: a new usage-report event or field must be described under "What ot reports", and the README's proxy table must list exactly the scan tools of each kind that a proxy rule lets through.
+
 If someone who uses `ot` would notice the change, add a line for it under "Unreleased" in [CHANGELOG.md](CHANGELOG.md).
 
 ## Licence
