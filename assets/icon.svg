@@ -1,4 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#0284c7"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">O</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-0.8 -0.8 145.28 101.6" width="143" height="100">
+  <!-- The OSINTverse mark, shared unchanged by every OSINTverse product. Drawn in osintverse-home, lib/brand/mark.ts. -->
+  <style>
+    .o { fill: #0a0a0a; } .v { fill: #737373; }
+    @media (prefers-color-scheme: dark) { .o { fill: #fafafa; } .v { fill: #8e8e8e; } }
+  </style>
+  <path class="o" d="M82.407 89.121 A50.8 50.8 0 1 1 98.407 65.407 L95.636 67.007 L85.800 49.970 A35.8 35.8 0 1 0 74.753 75.864Z"/>
+  <path class="v" d="M50.000 24.677 L66.397 24.677 L97.238 78.095 L128.079 24.677 L144.476 24.677 L100.988 100.000 L93.488 100.000Z"/>
 </svg>
