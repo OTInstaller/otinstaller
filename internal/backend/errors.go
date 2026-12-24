@@ -120,10 +120,12 @@ func uvReason(output string) (reason string, unreachable bool) {
 		return ReasonNetwork, false
 	case has("no space left on device", "not enough space on the disk", "os error 28)", "os error 112)"):
 		return ReasonDiskFull, false
-	case has("being used by another process", "os error 32)"):
-		return ReasonInUse, false
+	// Before the files in use: on Windows a build that failed also says it
+	// could not delete its own working directory.
 	case has("failed to build", "build backend returned an error"):
 		return ReasonBuildFailed, false
+	case has("being used by another process", "os error 32)"):
+		return ReasonInUse, false
 	case has("no solution found when resolving"):
 		return ReasonUnsatisfiable, false
 	case has("permission denied", "access is denied"):

@@ -38,6 +38,9 @@ func TestUVReason(t *testing.T) {
 		// uv says "Downloading numpy" before it starts to compile pandas: the
 		// download worked, and the build is what failed.
 		{"a package that had to be compiled", "Downloading numpy (12.1MiB)\n   Building pandas==2.3.3\n  x Failed to build `pandas==2.3.3`\n  The build backend returned an error", ReasonBuildFailed, false},
+		// From Windows on ARM with no compiler: Python could not clean up after
+		// the build, which is not why it failed.
+		{"a failed build that also left files in use", "error: Failed to build `pandas==2.3.3`\n  cause: The build backend returned an error\n  PermissionError: [WinError 32] The process cannot access the file because it is being used by another process", ReasonBuildFailed, false},
 		{"versions that do not fit", "error: No solution found when resolving dependencies\n  cause: Because there is no version of crosslinked==99.0", ReasonUnsatisfiable, false},
 		{"another uv than ot expects", "error: unexpected argument '--with' found\n\nUsage: uv tool install <PACKAGE>", ReasonUVUsage, false},
 		{"the tool is running", "error: failed to remove file `sherlock.exe`: The process cannot access the file because it is being used by another process. (os error 32)", ReasonInUse, false},
