@@ -160,8 +160,8 @@ func TestAFailedBuildDoesNotStopTheOthers(t *testing.T) {
 		return "Downloading numpy (12.1MiB)\n  x Failed to build `pandas==2.3.3`", &exec.ExitError{}
 	}
 	err := runInstall(t, a, "", "sherlock", "holehe")
-	if err == nil || runs != 2 {
-		t.Fatalf("err = %v after %d runs of uv; want both tools tried", err, runs)
+	if err == nil || runs != 3 {
+		t.Fatalf("err = %v after %d runs of uv; want sherlock tried on its own Python, and the other on uv's choice and then on 3.13", err, runs)
 	}
 	got := installs(waiting())
 	if len(got) != 2 || got[0].ErrorType != "build_failed" || got[1].ErrorType != "build_failed" {

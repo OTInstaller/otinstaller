@@ -114,6 +114,10 @@ type ToolResult struct {
 	// Note qualifies an otherwise successful run, such as rate limiting.
 	Note  string `json:"note,omitempty"`
 	Error string `json:"error,omitempty"`
+	// Kind is one word for why the tool failed, and Err what its run ended
+	// with. They are for ot's own use report and are not saved.
+	Kind string `json:"-"`
+	Err  error  `json:"-"`
 }
 
 // Report is the result of a scan.
@@ -344,7 +348,10 @@ func runOne(ctx context.Context, kind, target string, ad *Adapter, run Runner, t
 		return finish(Cancelled, ""), findings
 	case timedOut:
 		return finish(TimedOut, fmt.Sprintf("stopped after %s; raise it with --timeout", timeout)), findings
+	case runErr != nil && ad.ExitsNonZero && parseErr == nil:
+		// It says so after every run that worked, and its results are whole.
 	case runErr != nil && len(findings) == 0:
+		res.Kind, res.Err = failureKind(stderr, stdout), runErr
 		msg := lastLine(stderr)
 		if msg == "" {
 			msg = lastLine(stdout)
@@ -360,6 +367,43 @@ func runOne(ctx context.Context, kind, target string, ad *Adapter, run Runner, t
 		return finish(Failed, fmt.Sprintf("could not read %s's results: %v", ad.Tool, parseErr)), nil
 	}
 	return finish(OK, ""), findings
+}
+
+// failures are words a failing tool prints and what each means. Most are the
+// names of Python exceptions. The first that matches names the failure.
+var failures = []struct{ kind, words string }{
+	{"module_missing", `ModuleNotFoundError|ImportError`},
+	{"encoding", `UnicodeEncodeError|UnicodeDecodeError|UnicodeError`},
+	{"tls", `SSLError|SSLCertVerificationError|CERTIFICATE_VERIFY_FAILED|x509:`},
+	{"network", `ConnectionError|ConnectError|ConnectTimeout|ReadTimeout|ProxyError|gaierror|ClientConnectorError|dial tcp|no such host|attempting to access data file`},
+	{"permission", `PermissionError`},
+	{"file_missing", `FileNotFoundError`},
+	{"out_of_memory", `MemoryError|out of memory`},
+	{"bad_data", `JSONDecodeError`},
+	{"arguments", `error: (?:unrecognized arguments|the following arguments|argument )|flag provided but not defined`},
+	{"tool_crash", `Traceback \(most recent call last\)|panic: `},
+}
+
+var failureRE = func() []*regexp.Regexp {
+	out := make([]*regexp.Regexp, len(failures))
+	for i, f := range failures {
+		out[i] = regexp.MustCompile(f.words)
+	}
+	return out
+}()
+
+// failureKind reads what a tool that failed printed and names the reason in
+// a word from the list above, or "" when it cannot tell. What the tool
+// printed goes no further.
+func failureKind(outputs ...[]byte) string {
+	for _, out := range outputs {
+		for i, re := range failureRE {
+			if re.Match(out) {
+				return failures[i].kind
+			}
+		}
+	}
+	return ""
 }
 
 // present drops the findings that have no value. A tool's output is not

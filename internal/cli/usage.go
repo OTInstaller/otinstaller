@@ -248,6 +248,13 @@ func (a *app) noteScan(rep *scan.Report) {
 			s.TimedOut++
 		case tr.Status == scan.Failed:
 			s.Failed++
+			// The first failure of the run stands for the others.
+			if s.ErrorType == "" && tr.Err != nil {
+				if s.ErrorType = tr.Kind; s.ErrorType == "" {
+					s.ErrorType = telemetry.Kind(tr.Err)
+				}
+				s.ErrorChain = telemetry.ErrorChain(tr.Err)
+			}
 		}
 		if tr.Findings > 0 {
 			s.Found++

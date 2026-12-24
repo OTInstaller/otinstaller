@@ -20,13 +20,23 @@ import (
 	"github.com/otinstaller/otinstaller/internal/scan"
 )
 
+// nameError is a case name that is not one, or that no case has.
+type nameError struct{ msg string }
+
+func (e *nameError) Error() string { return e.msg }
+
+// ErrorKind is the kind a usage report names: a slip of the user's.
+func (e *nameError) ErrorKind() string { return "usage" }
+
+func misnamed(format string, args ...any) error { return &nameError{fmt.Sprintf(format, args...)} }
+
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // ValidName reports whether name can be used as a case name. The rule also
 // keeps a name from ever pointing outside the cases directory.
 func ValidName(name string) error {
 	if !nameRE.MatchString(name) || strings.Contains(name, "..") {
-		return fmt.Errorf("%q is not a valid case name: use letters, digits, '.', '_' and '-'", name)
+		return misnamed("%q is not a valid case name: use letters, digits, '.', '_' and '-'", name)
 	}
 	return nil
 }
@@ -117,7 +127,7 @@ func Load(root, name string) ([]*scan.Report, error) {
 	dir := filepath.Join(root, name)
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("there is no case named %q; `ot case list` shows the ones you have", name)
+		return nil, misnamed("there is no case named %q; `ot case list` shows the ones you have", name)
 	}
 	if err != nil {
 		return nil, err
@@ -148,7 +158,7 @@ func Remove(root, name string) error {
 	}
 	dir := filepath.Join(root, name)
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("there is no case named %q", name)
+		return misnamed("there is no case named %q", name)
 	}
 	return os.RemoveAll(dir)
 }

@@ -2,6 +2,27 @@
 
 What changed in each release of `ot`, newest first. This file starts after 0.5.0.
 
+## Unreleased
+
+### Scanning
+
+- An email address that holehe finds no account for is reported as nothing found. holehe ends with an error status each time, also when all went well, and `ot` took that for a failure when there were no findings.
+
+### Installing tools
+
+- When a package has no ready-made build for the Python `uv` chose and cannot be compiled, `ot` tries again with Python 3.13. On Windows on ARM it then tries a Python for x86-64, which Windows runs too: sherlock could not be installed there without a C compiler.
+- theHarvester no longer needs `git` to install, and is installed on Python 3.13. A package it needs has no ready-made build for 3.15.
+- When the system kills `uv`, `ot` tries once more with less at a time, and if that fails says what can be behind it.
+- A download that antivirus software blocks, as Microsoft Defender does with httpx, is named as that, with what to do. It was an error about opening a file.
+- `ot install` installs a tool again when its files are missing or empty. It said the tool was already installed, while `ot run` could not start it. `ot run` now also says how to repair a tool that will not start.
+- When a system package manager fails, `ot` says what it often needs: a terminal run as administrator for Chocolatey, an `apt-get update` for apt. When there is none, `ot` says where to get the tool.
+
+### Usage reports
+
+- **New:** when a tool fails in a scan, the report has one word for why, worked out on your machine, and the exit code. What the tool printed is still never reported.
+- **Changed:** a file that could not be opened, written or started is reported as what it is: `permission`, `in_use`, `disk_full`, `blocked` by antivirus software or a policy, or `bad_program`. These were reported as `network`. A `uv` that a signal ended is `killed`, with the signal's number, and a failed system package manager `package_manager`, with its name.
+- A case that does not exist, `ot case export` without a file, and updating or running a tool that is not installed are no longer reported as faults.
+
 ## 0.6.1
 
 Released on 24 December 2026.

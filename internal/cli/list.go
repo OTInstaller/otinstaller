@@ -86,7 +86,7 @@ another machine with the same tools.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if (names || lock) && asJSON || names && lock {
-				return errors.New("use one of --json, --names and --lock")
+				return usageErr(errors.New("use one of --json, --names and --lock"))
 			}
 			installed = installed || lock
 			var tools []*registry.Tool

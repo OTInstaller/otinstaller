@@ -115,7 +115,7 @@ func (s *source) Install(ctx context.Context, t *registry.Tool, m *registry.Meth
 		args = append(args, "--python", m.Python)
 	}
 	step := "uv-venv"
-	out, err := s.env.RunQuiet(ctx, nil, uvBin, args...)
+	out, err := s.env.runUV(ctx, nil, uvBin, args...)
 	if err == nil {
 		step = "uv-pip-install"
 		args = []string{"pip", "install", "--quiet", "--compile-bytecode", "--python", python, "-r", filepath.Join(dest, filepath.FromSlash(m.RequirementsFile()))}
@@ -130,7 +130,7 @@ func (s *source) Install(ctx context.Context, t *registry.Tool, m *registry.Meth
 			stop()
 			return nil, err
 		}
-		out, err = s.env.RunQuiet(ctx, nil, uvBin, args...)
+		out, err = s.env.runUV(ctx, nil, uvBin, args...)
 	}
 	stop()
 	if err != nil {

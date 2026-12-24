@@ -138,11 +138,14 @@ func causeKey(err error) string {
 	return fmt.Sprintf("%p", err)
 }
 
-// advise adds what to do about a server that cannot be reached.
+// advise adds what to do about a server that cannot be reached, or a file
+// the system refused.
 func (r *installRun) advise(err error) {
 	var down *backend.UnreachableError
 	if errors.As(err, &down) {
 		info("  %s", down.Advice())
+	} else if advice := backend.FileAdvice(err); advice != "" {
+		info("  %s", advice)
 	}
 }
 
@@ -170,3 +173,12 @@ func (r *installRun) err() error {
 	}
 	return &exitError{code: 1, cause: r.unreported}
 }
+
+// because is a message of its own for a cause that was printed before it.
+type because struct {
+	msg   string
+	cause error
+}
+
+func (e *because) Error() string { return e.msg }
+func (e *because) Unwrap() error { return e.cause }
