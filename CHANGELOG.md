@@ -2,7 +2,9 @@
 
 What changed in each release of `ot`, newest first. This file starts after 0.5.0.
 
-## Unreleased
+## 0.6.1
+
+Released on 24 December 2026.
 
 ### Installing tools
 
@@ -19,6 +21,10 @@ What changed in each release of `ot`, newest first. This file starts after 0.5.0
 - **Changed:** one cause is reported once. A run that could not reach GitHub reported a failure for every tool, one for `uv` for every Python tool, and one more for the command. It now reports the first.
 - A command that failed because of how it was called (`ot scan` with no target or one `ot` cannot read, a tool that does not scan that kind, `ot install` with no names and no terminal, a category or a list file that does not exist) is reported as `usage`, and a name `ot` does not know as `validation`. These were reported as `Error`, with nothing to tell them from a fault of `ot`'s.
 - `ot install` of names `ot` does not know reported that the command failed and not why. It now does.
+
+### Releases and installing `ot`
+
+- `ot` is built with Go 1.27.5. Go 1.27.4, which 0.6.0 was built with, has two known vulnerabilities in `net/http` (GO-2026-7051 and GO-2026-7052), which `ot` uses.
 
 ## 0.6.0
 
