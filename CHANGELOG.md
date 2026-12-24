@@ -2,7 +2,9 @@
 
 What changed in each release of `ot`, newest first. This file starts after 0.5.0.
 
-## Unreleased
+## 0.6.2
+
+Released on 25 December 2026.
 
 ### Scanning
 
