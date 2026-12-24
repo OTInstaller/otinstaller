@@ -9,7 +9,7 @@ version_args: ["-version"]
 install:
   - method: github
     repo: projectdiscovery/httpx
-    version: "1.13.0"
+    version: "1.13.1"
     tag_prefix: v
     bin: httpx
     checksums: "httpx_{version}_checksums.txt"
