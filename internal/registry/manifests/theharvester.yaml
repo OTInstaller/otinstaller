@@ -8,6 +8,9 @@ install:
   - method: uv
     package: theharvester
     repo: laramies/theHarvester
-    spec: "git+https://github.com/laramies/theHarvester@{version}"
+    # The archive of the tag, so that git is not needed to install it.
+    spec: "theharvester @ https://github.com/laramies/theHarvester/archive/refs/tags/{version}.tar.gz"
     version: "4.11.1"
     bin: theHarvester
+    # A package it needs has no prebuilt wheel for Python 3.15.
+    python: "3.13"

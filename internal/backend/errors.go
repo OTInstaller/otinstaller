@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+
+	"github.com/otinstaller/otinstaller/internal/oserr"
 )
 
 /* Errors that know what kind of failure they are.
@@ -32,6 +34,10 @@ const (
 	ReasonInUse         = "in_use"         // a file is held open by a running program
 	ReasonDiskFull      = "disk_full"
 	ReasonUVUsage       = "uv_usage" // uv did not know the command: another version than ot expects
+	ReasonKilled        = "killed"   // the system ended it, with a signal
+	// A package manager of the system failed; what it printed was shown as
+	// it came and is not read.
+	ReasonPackageManager = "package_manager"
 )
 
 // CommandError is a command ot ran to install a tool, and which failed.
@@ -75,7 +81,14 @@ func commandError(ctx context.Context, step, what, output string, err error) *Co
 		e.Reason = ReasonCancelled
 		return e
 	}
-	e.Reason, e.Unreachable = uvReason(output)
+	switch sig := oserr.Signal(err); sig {
+	case 0:
+		e.Reason, e.Unreachable = uvReason(output)
+	case 1, 2, 15: // SIGHUP, SIGINT, SIGTERM: someone asked it to stop
+		e.Reason = ReasonCancelled
+	default:
+		e.Reason = ReasonKilled
+	}
 	return e
 }
 
@@ -107,10 +120,12 @@ func uvReason(output string) (reason string, unreachable bool) {
 		return ReasonNetwork, false
 	case has("no space left on device", "not enough space on the disk", "os error 28)", "os error 112)"):
 		return ReasonDiskFull, false
-	case has("being used by another process", "os error 32)"):
-		return ReasonInUse, false
+	// Before the files in use: on Windows a build that failed also says it
+	// could not delete its own working directory.
 	case has("failed to build", "build backend returned an error"):
 		return ReasonBuildFailed, false
+	case has("being used by another process", "os error 32)"):
+		return ReasonInUse, false
 	case has("no solution found when resolving"):
 		return ReasonUnsatisfiable, false
 	case has("permission denied", "access is denied"):
@@ -129,15 +144,35 @@ func reasonHint(reason string) string {
 	case ReasonPythonMissing:
 		return "uv found no Python it can run this tool on, and could not download one. Install that version of Python, or let uv download it (it does unless UV_PYTHON_DOWNLOADS or UV_OFFLINE says otherwise), then run the command again."
 	case ReasonBuildFailed:
-		return "A package has no ready-made build for the Python uv chose, so it had to be compiled here, and that failed: usually there is no C compiler on this machine. An older Python often has a ready-made build: set UV_PYTHON=3.13 and run the command again."
+		return "A package has no ready-made build for the Python uv chose, so it had to be compiled here, and that failed: usually there is no C compiler on this machine. Install one, or if UV_PYTHON is set, unset it so that ot can choose a Python that has a ready-made build, then run the command again."
 	case ReasonUVUsage:
 		return "The uv on this machine did not accept the command, so it is probably older than ot expects. Update it (`uv self update`), or take it off PATH and ot installs its own copy."
 	case ReasonInUse:
 		return "A file of the tool is in use. Close the tool if it is running, then run the command again."
 	case ReasonDiskFull:
 		return "The disk is full."
+	case ReasonKilled:
+		return "The system stopped uv while it was working, and again when ot tried with less at a time. Either memory ran out, or this system does not allow something uv does, as happens in a container, a sandbox or a Linux environment on a phone. Tools that do not need uv, such as subfinder and phoneinfoga, still install."
 	case ReasonPermission:
 		return "A file or directory could not be written. Check who owns ot's directory (OT_HOME, by default ~/.ot) and uv's cache."
+	}
+	return ""
+}
+
+// FileAdvice says what to do about a file the system would not let ot
+// write, open or start, or "" when err is not about one.
+func FileAdvice(err error) string {
+	var ce *CommandError
+	if errors.As(err, &ce) {
+		return "" // it carries its own
+	}
+	switch oserr.Reason(err) {
+	case oserr.Blocked:
+		return "Antivirus software or a policy on this machine blocked the file. Security tools are often flagged for what they can do, and ot had checked that a download is the file its maker published. If you want the tool, allow it in your antivirus (on Windows: Windows Security, Protection history), then run the command again."
+	case oserr.InUse:
+		return reasonHint(ReasonInUse)
+	case oserr.DiskFull:
+		return reasonHint(ReasonDiskFull)
 	}
 	return ""
 }

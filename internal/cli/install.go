@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"sort"
 	"strings"
@@ -86,7 +87,11 @@ func (a *app) install(ctx context.Context, name string, o installOpts) (_ *state
 	ev.Version = version
 
 	old := a.st.Get(t.Name)
-	if old != nil && !o.force && old.Method == m.Method && old.Version == version {
+	damaged := old != nil && !filesIntact(old)
+	if damaged {
+		info("%s files of %s are missing or empty; installing it again", ui.Warn(), ui.Bold(t.Name))
+	}
+	if old != nil && !o.force && !damaged && old.Method == m.Method && old.Version == version {
 		info("%s %s %s is already installed", ui.OK(), ui.Bold(t.Name), version)
 		ev.Event = "" // nothing was installed, so there is nothing to report
 		return old, nil
@@ -154,6 +159,24 @@ func (a *app) install(ctx context.Context, name string, o installOpts) (_ *state
 		info("%s %s %s installed", ui.OK(), ui.Bold(t.Name), inst.Version)
 	}
 	return inst, nil
+}
+
+// filesIntact reports whether the files an install is started from are still
+// there and hold something. An install cut short by a full disk, or cleaned
+// up by antivirus software, leaves them out or empty.
+func filesIntact(inst *state.Installed) bool {
+	if inst.Method == registry.System || inst.Method == registry.Docker {
+		return true
+	}
+	for _, p := range []string{inst.Bin, inst.Entry} {
+		if p == "" {
+			continue
+		}
+		if fi, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) || err == nil && fi.Size() == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *app) installCmd() *cobra.Command {
@@ -291,6 +314,9 @@ instead. With no tool names, every installed tool is considered.`,
 			}
 			var failed []string
 			var run installRun
+			// cause is the first failure that is more than a tool that is not
+			// installed, and so has something to say about ot.
+			var cause error
 			pending := 0
 			for _, name := range names {
 				inst := a.st.Get(strings.ToLower(name))
@@ -304,6 +330,9 @@ instead. With no tool names, every installed tool is considered.`,
 				case err != nil:
 					info("%s %s: %v", ui.Fail(), inst.Name, err)
 					failed = append(failed, inst.Name)
+					if cause == nil {
+						cause = err
+					}
 				case skip != "":
 					info("%s %s %s", ui.Dim("-"), ui.Bold(inst.Name), ui.Dim(skip))
 				case !versionLess(inst.Version, target):
@@ -329,7 +358,11 @@ instead. With no tool names, every installed tool is considered.`,
 			if len(failed) > 0 {
 				// A tool that is not installed, or whose newest version could
 				// not be looked up, has no event of its own to say why.
-				return fmt.Errorf("could not update: %s", strings.Join(append(failed, run.failed...), ", "))
+				msg := "could not update: " + strings.Join(append(failed, run.failed...), ", ")
+				if cause == nil {
+					return &kindError{"not_installed", errors.New(msg)}
+				}
+				return &kindError{telemetry.Kind(cause), &because{msg, cause}}
 			}
 			// A failed update has been printed and has its own event.
 			return run.err()

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/otinstaller/otinstaller/internal/paths"
@@ -44,15 +45,29 @@ func (u *uv) Install(ctx context.Context, t *registry.Tool, m *registry.Method, 
 	for _, w := range m.With {
 		args = append(args, "--with", w)
 	}
-	if m.Python != "" {
-		args = append(args, "--python", m.Python)
+	var failed *CommandError
+	for i, python := range u.pythons(m) {
+		run := args
+		if python != "" {
+			run = append(append([]string{}, args...), "--python", python)
+		}
+		if i > 0 {
+			u.env.logf("a package has no ready-made build for this Python; trying %s", python)
+		}
+		// uv's own log is a long package list, so it is shown only on failure.
+		stop := u.env.spin("resolving and installing Python packages")
+		out, err := u.env.runUV(ctx, uvEnv(), uvBin, run...)
+		stop()
+		if failed = nil; err == nil {
+			break
+		}
+		failed = commandError(ctx, "uv-tool-install", "uv tool install "+spec, out, err)
+		if failed.Reason != ReasonBuildFailed {
+			break
+		}
 	}
-	// uv's own log is a long package list, so it is shown only on failure.
-	stop := u.env.spin("resolving and installing Python packages")
-	out, err := u.env.RunQuiet(ctx, uvEnv(), uvBin, args...)
-	stop()
-	if err != nil {
-		return nil, commandError(ctx, "uv-tool-install", "uv tool install "+spec, out, err)
+	if failed != nil {
+		return nil, failed
 	}
 	bin := filepath.Join(paths.UVBin(), u.env.exe(m.Bin))
 	if _, err := os.Stat(bin); err != nil {
@@ -65,6 +80,47 @@ func (u *uv) Install(ctx context.Context, t *registry.Tool, m *registry.Method, 
 		Bin:     bin,
 		Package: m.Package,
 	}, nil
+}
+
+// readyPython is a Python nearly every package has a ready-made build for.
+const readyPython = "3.13"
+
+// oneVersion is a Python named by its version alone, such as "3.12".
+var oneVersion = regexp.MustCompile(`^3\.[0-9]+$`)
+
+// pythons lists the Pythons to install a tool on, "" for uv's own choice.
+// The ones after the first are for when a package had to be compiled and
+// that failed: a new Python is out months before every package is built
+// for it, and few packages are built for Windows on ARM, which also runs
+// programs for x86-64.
+func (u *uv) pythons(m *registry.Method) []string {
+	list := []string{m.Python}
+	version := m.Python
+	if version == "" {
+		if os.Getenv("UV_PYTHON") != "" {
+			return list // the user chose
+		}
+		version = readyPython
+		list = append(list, version)
+	}
+	if u.env.OS == "windows" && u.env.Arch == "arm64" && oneVersion.MatchString(version) {
+		list = append(list, "cpython-"+version+"-windows-x86_64-none")
+	}
+	return list
+}
+
+// sparing makes uv do one thing at a time and copy files where it would
+// link them: less memory, and fewer of the system's rarer calls.
+var sparing = []string{"UV_CONCURRENT_DOWNLOADS=1", "UV_CONCURRENT_BUILDS=1", "UV_CONCURRENT_INSTALLS=1", "UV_LINK_MODE=copy"}
+
+// runUV runs uv, and once more with less at a time if the system killed it.
+func (e *Env) runUV(ctx context.Context, env []string, uvBin string, args ...string) (string, error) {
+	out, err := e.RunQuiet(ctx, env, uvBin, args...)
+	if err != nil && commandError(ctx, "", "", out, err).Reason == ReasonKilled {
+		e.logf("the system stopped uv; trying again with less at a time")
+		return e.RunQuiet(ctx, append(append([]string{}, env...), sparing...), uvBin, args...)
+	}
+	return out, err
 }
 
 func (u *uv) Remove(ctx context.Context, inst *state.Installed) error {

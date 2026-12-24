@@ -18,6 +18,7 @@ import (
 	"github.com/otinstaller/otinstaller/internal/paths"
 	"github.com/otinstaller/otinstaller/internal/registry"
 	"github.com/otinstaller/otinstaller/internal/state"
+	"github.com/otinstaller/otinstaller/internal/telemetry"
 )
 
 // upstream is a fake GitHub with releases of one tool, "acme".
@@ -195,5 +196,39 @@ func TestAnInstallFromAnotherCopyOfOtIsKept(t *testing.T) {
 	final, _ := state.Load(paths.State())
 	if final.Get("sherlock") == nil || final.Get("acme") == nil {
 		t.Errorf("the file holds %v; want both tools", final.Names())
+	}
+}
+
+// A launcher that is empty, as a full disk leaves it, made every run fail
+// while `ot install` said the tool was already installed.
+func TestADamagedInstallIsInstalledAgain(t *testing.T) {
+	a := otWith(t, newUpstream(t, "1.0.0"), "1.0.0")
+	if err := runInstall(t, a, "", "acme"); err != nil {
+		t.Fatal(err)
+	}
+	bin := a.st.Get("acme").Bin
+	for name, damage := range map[string]func() error{
+		"empty":   func() error { return os.WriteFile(bin, nil, 0o755) },
+		"missing": func() error { return os.Remove(bin) },
+	} {
+		if err := damage(); err != nil {
+			t.Fatal(err)
+		}
+		if err := runInstall(t, a, "", "acme"); err != nil {
+			t.Fatal(err)
+		}
+		if fi, err := os.Stat(bin); err != nil || fi.Size() == 0 {
+			t.Errorf("%s: the program was not put back (%v)", name, err)
+		}
+	}
+}
+
+func TestUpdatingAToolThatIsNotInstalledIsNotAFault(t *testing.T) {
+	a := otWith(t, newUpstream(t, "1.0.0"), "1.0.0")
+	cmd := a.updateCmd()
+	cmd.SetArgs([]string{"acme"})
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	if err := cmd.ExecuteContext(context.Background()); telemetry.Kind(err) != "not_installed" {
+		t.Errorf("kind %q (%v); want not_installed", telemetry.Kind(err), err)
 	}
 }

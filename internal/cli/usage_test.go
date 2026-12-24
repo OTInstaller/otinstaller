@@ -153,7 +153,7 @@ func TestScansAreCountedByToolAndKind(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		a.noteScan(&scan.Report{Kind: scan.Domain, Target: "secret-target.example", Tools: []scan.ToolResult{
 			{Tool: "subfinder", Status: scan.OK, Findings: 40, DurationMS: 1000},
-			{Tool: "dnsx", Status: scan.Failed, Unreadable: i == 0, DurationMS: 10},
+			{Tool: "dnsx", Status: scan.Failed, Unreadable: i == 0, DurationMS: 10, Kind: "network", Err: errors.New("no route to secret-target.example")},
 			{Tool: "theharvester", Status: scan.Skipped},
 		}})
 	}
@@ -173,7 +173,7 @@ func TestScansAreCountedByToolAndKind(t *testing.T) {
 	if e := by["scan_tool domain subfinder"]; e.Runs != 3 || e.Found != 3 || e.Failed != 0 || e.Status != telemetry.StOK || e.DurationMS != 3000 {
 		t.Errorf("subfinder was counted as %+v", e)
 	}
-	if e := by["scan_tool domain dnsx"]; e.Runs != 3 || e.Failed != 2 || e.Unreadable != 1 || e.Found != 0 || e.Status != telemetry.StFailed {
+	if e := by["scan_tool domain dnsx"]; e.Runs != 3 || e.Failed != 2 || e.Unreadable != 1 || e.Found != 0 || e.Status != telemetry.StFailed || e.ErrorType != "network" {
 		t.Errorf("dnsx on domains was counted as %+v", e)
 	}
 	if e := by["scan_tool ip dnsx"]; e.Runs != 1 || e.TimedOut != 1 {

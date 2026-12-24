@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/otinstaller/otinstaller/internal/backend"
+	"github.com/otinstaller/otinstaller/internal/oserr"
+	"github.com/otinstaller/otinstaller/internal/registry"
 	"github.com/otinstaller/otinstaller/internal/ui"
 )
 
@@ -64,7 +67,7 @@ func (a *app) run(cmd *cobra.Command, name string, args []string) error {
 	if inst == nil {
 		if !a.yes {
 			if !a.env.Interactive {
-				return fmt.Errorf("%s is not installed. Run `ot install %s` first", t.Name, t.Name)
+				return &kindError{"not_installed", fmt.Errorf("%s is not installed. Run `ot install %s` first", t.Name, t.Name)}
 			}
 			ok, err := ui.Confirm(fmt.Sprintf("%s is not installed. Install it now?", t.Name))
 			if err != nil {
@@ -120,7 +123,14 @@ func (a *app) run(cmd *cobra.Command, name string, args []string) error {
 		return &exitError{code: xe.ExitCode()}
 	}
 	if err != nil {
-		return fmt.Errorf("starting %s: %w", t.Name, err)
+		err = fmt.Errorf("starting %s: %w", t.Name, err)
+		if advice := backend.FileAdvice(err); advice != "" {
+			return fmt.Errorf("%w\n%s", err, advice)
+		}
+		if inst.Method != registry.System && (oserr.Reason(err) == oserr.BadProgram || errors.Is(err, fs.ErrNotExist)) {
+			return &kindError{oserr.BadProgram, fmt.Errorf("%w\nIts files are damaged or incomplete. Run `ot install %s --force` to install it again", err, t.Name)}
+		}
+		return err
 	}
 	return nil
 }

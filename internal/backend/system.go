@@ -92,7 +92,11 @@ func (s *system) Install(ctx context.Context, t *registry.Tool, m *registry.Meth
 	}
 	mgr, pkg, err := s.manager(m)
 	if err != nil {
-		return nil, fmt.Errorf("%s is not installed and %w", t.Name, err)
+		msg := fmt.Errorf("%s is not installed and %w", t.Name, err)
+		if t.Homepage != "" {
+			msg = fmt.Errorf("%w. Install it yourself (%s) and run this again: ot uses the copy it finds", msg, t.Homepage)
+		}
+		return nil, &kindError{"not_installed", msg}
 	}
 	inst.Package = pkg
 	argv := installCommand(mgr, pkg)
@@ -111,7 +115,7 @@ func (s *system) Install(ctx context.Context, t *registry.Tool, m *registry.Meth
 	}
 	s.env.logf("running %s", line)
 	if err := s.env.Run(ctx, nil, argv[0], argv[1:]...); err != nil {
-		return nil, fmt.Errorf("%s: %w", line, err)
+		return nil, s.failed(ctx, mgr, line, err)
 	}
 	if _, err := s.env.LookPath(m.Bin); err != nil {
 		if p := s.inDirs(m); p != "" {
@@ -124,6 +128,34 @@ func (s *system) Install(ctx context.Context, t *registry.Tool, m *registry.Meth
 	}
 	return inst, nil
 }
+
+// failed describes a package manager that failed. The user has seen what it
+// printed, so only what they may not know is added.
+func (s *system) failed(ctx context.Context, mgr, line string, err error) error {
+	e := &CommandError{Step: mgr, What: "`" + line + "`", Err: err, Reason: ReasonPackageManager}
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		e.Reason = ReasonCancelled
+	case !errors.As(err, &exit):
+		// It did not start, or not run to its end: err says why.
+		return fmt.Errorf("%s: %w", line, err)
+	case mgr == "choco":
+		return &advised{e, "Chocolatey can install only from a terminal opened with \"Run as administrator\"."}
+	case mgr == "apt":
+		return &advised{e, "If apt could not find the package, run `sudo apt-get update` first."}
+	}
+	return e
+}
+
+// advised adds a sentence of advice to an error.
+type advised struct {
+	error
+	advice string
+}
+
+func (e *advised) Error() string { return e.error.Error() + "\n\n  " + e.advice }
+func (e *advised) Unwrap() error { return e.error }
 
 // Remove only forgets the tool. ot does not uninstall system packages: the
 // user may depend on them outside ot.

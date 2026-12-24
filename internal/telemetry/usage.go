@@ -19,6 +19,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/otinstaller/otinstaller/internal/oserr"
 )
 
 /* What the other commands report: which command ran and whether it worked,
@@ -437,6 +439,9 @@ func ErrorChain(err error) string {
 			name = "errno:" + strconv.Itoa(int(v))
 		case *exec.ExitError:
 			name = "*exec.ExitError:" + strconv.Itoa(v.ExitCode())
+			if sig := oserr.Signal(v); sig > 0 {
+				name = "*exec.ExitError:signal-" + strconv.Itoa(sig)
+			}
 		case interface{ HTTPStatus() int }:
 			name += ":" + strconv.Itoa(v.HTTPStatus())
 		case interface{ ChainDetail() string }:
@@ -518,8 +523,12 @@ func Kind(err error) string {
 		// Another program failed. Its output may be in the message, so the
 		// message is not read.
 		return "subprocess"
-	case errors.As(err, &urlErr), errors.As(err, &netErr):
+	case errors.As(err, &urlErr), errors.As(err, &netErr) && !isErrno(netErr):
 		return "network"
+	}
+	// A file that could not be opened, written or started.
+	if r := oserr.Reason(err); r != "" {
+		return r
 	}
 	if t := ErrorType(err); t != "Error" {
 		return t
@@ -540,4 +549,11 @@ func Kind(err error) string {
 		return "unsupported"
 	}
 	return "Error"
+}
+
+// isErrno reports whether err is a bare error number. Go gives every one
+// the methods of a network error, that of a file it cannot read included.
+func isErrno(err error) bool {
+	_, ok := err.(syscall.Errno)
+	return ok
 }

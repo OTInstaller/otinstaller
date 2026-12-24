@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/otinstaller/otinstaller/internal/scan"
+	"github.com/otinstaller/otinstaller/internal/telemetry"
 )
 
 func TestCaseChanges(t *testing.T) {
@@ -60,6 +61,19 @@ func TestDescribeFinding(t *testing.T) {
 	} {
 		if got := describeFinding(f); got != want {
 			t.Errorf("describeFinding = %q; want %q", got, want)
+		}
+	}
+}
+
+func TestCaseMistakesAreTheUsersAndNotFaults(t *testing.T) {
+	t.Setenv("OT_HOME", t.TempDir())
+	a := &app{}
+	for _, args := range [][]string{{"show", "nope"}, {"show", "no/pe"}, {"export", "nope"}, {"export", "nope", "-o", "x.md"}, {"diff", "nope"}} {
+		cmd := a.caseCmd()
+		cmd.SetArgs(args)
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		if err := cmd.Execute(); telemetry.Kind(err) != "usage" {
+			t.Errorf("ot case %v: kind %q (%v); want usage", args, telemetry.Kind(err), err)
 		}
 	}
 }

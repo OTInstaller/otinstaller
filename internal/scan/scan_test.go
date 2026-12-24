@@ -725,3 +725,50 @@ func TestRunCancelled(t *testing.T) {
 		t.Errorf("status = %q; want cancelled", rep.Tools[0].Status)
 	}
 }
+
+// holehe ends with status 1 each time it has written its results. 0.6.1
+// took an address with no account anywhere for a failure.
+func TestHoleheFindingNothingIsNotAFailure(t *testing.T) {
+	ads, err := For(Email, []string{"holehe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first lines of what holehe 1.61 wrote for an address nobody has.
+	const csv = "name,domain,method,frequent_rate_limit,rateLimit,exists,emailrecovery,phoneNumber,others\r\n" +
+		"aboutme,about.me,register,False,True,False,,,\r\n" +
+		"adobe,adobe.com,password recovery,False,False,False,,,\r\n"
+	run := func(write bool, stderr string) ToolResult {
+		return Run(context.Background(), Email, "nobody@example.com", ads,
+			func(_ context.Context, _ string, _ []string, dir string, _ []byte) ([]byte, []byte, error) {
+				if write {
+					if err := os.WriteFile(filepath.Join(dir, "holehe_1_nobody@example.com_results.csv"), []byte(csv), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return nil, []byte(stderr), errors.New("exit status 1")
+			}, time.Minute, nil).Tools[0]
+	}
+	if r := run(true, ""); r.Status != OK || r.Note == "" {
+		t.Errorf("with its results written: %+v; want ok, and the note on rate limits", r)
+	}
+	r := run(false, "Traceback (most recent call last):\nhttpx.ConnectError: [Errno 11001] getaddrinfo failed")
+	if r.Status != Failed || r.Unreadable || r.Kind != "network" {
+		t.Errorf("without results: %+v; want a failure, and why", r)
+	}
+}
+
+func TestFailureKind(t *testing.T) {
+	for out, want := range map[string]string{
+		"Traceback (most recent call last):\nModuleNotFoundError: No module named 'x'":                   "module_missing",
+		"Traceback (most recent call last):\nUnicodeEncodeError: 'charmap' codec can't encode character": "encoding",
+		"requests.exceptions.ConnectionError: HTTPSConnectionPool(host='secret.example')":                "network",
+		"ERROR:  Problem while attempting to access data file URL 'https://data.sherlockproject.xyz'":    "network",
+		"usage: maigret [-h]\nmaigret: error: unrecognized arguments: --no-such":                         "arguments",
+		"Traceback (most recent call last):\nKeyError: 'jane'":                                           "tool_crash",
+		"jane was not found": "",
+	} {
+		if got := failureKind([]byte(out)); got != want {
+			t.Errorf("failureKind(%q) = %q; want %q", out, got, want)
+		}
+	}
+}

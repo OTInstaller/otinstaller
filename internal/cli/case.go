@@ -117,7 +117,7 @@ Cases are stored on this machine only, in ~/.ot/cases.`,
 		ValidArgsFunction: a.completeCases,
 		RunE: func(_ *cobra.Command, args []string) error {
 			if out == "" {
-				return errors.New("say where to write the export with -o, such as -o " + args[0] + ".html")
+				return usageErr(errors.New("say where to write the export with -o, such as -o " + args[0] + ".html"))
 			}
 			reports, err := cases.Load(paths.Cases(), args[0])
 			if err != nil {
@@ -185,7 +185,7 @@ or is gone, so a scheduled job can act on a change:
 			if len(args) == 2 {
 				changes = onlyTarget(changes, args[1])
 				if len(changes) == 0 {
-					return fmt.Errorf("case %s has no two scans of %q to compare; `ot case show %s` lists what it holds", args[0], args[1], args[0])
+					return usagef("case %s has no two scans of %q to compare; `ot case show %s` lists what it holds", args[0], args[1], args[0])
 				}
 			}
 			changed := 0

@@ -219,8 +219,27 @@ func TestSystemAsksBeforeInstalling(t *testing.T) {
 
 func TestSystemNeedsAPackageManager(t *testing.T) {
 	env, _ := fakeEnv(t, "linux")
-	if _, err := (&system{env}).Install(context.Background(), &registry.Tool{Name: "nmap"}, nmap, ""); err == nil {
+	_, err := (&system{env}).Install(context.Background(), &registry.Tool{Name: "nmap", Homepage: "https://nmap.org"}, nmap, "")
+	if err == nil {
 		t.Fatal("install succeeded with no package manager")
+	}
+	if !strings.Contains(err.Error(), "https://nmap.org") {
+		t.Errorf("the message does not say where to get the tool: %v", err)
+	}
+}
+
+func TestAFailedPackageManagerIsNamed(t *testing.T) {
+	env, _ := fakeEnv(t, "windows", "choco")
+	env.Yes = true
+	env.Run = func(context.Context, []string, string, ...string) error { return failedRun(t) }
+	m := &registry.Method{Method: registry.System, Bin: "httrack", Packages: map[string]string{"choco": "httrack"}}
+	_, err := (&system{env}).Install(context.Background(), &registry.Tool{Name: "httrack"}, m, "")
+	var ce *CommandError
+	if !errors.As(err, &ce) || ce.Reason != ReasonPackageManager || ce.ChainDetail() != "choco" {
+		t.Fatalf("err = %#v; want the package manager that failed", err)
+	}
+	if !strings.Contains(err.Error(), "Run as administrator") {
+		t.Errorf("the message does not say what Chocolatey needs: %v", err)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -388,6 +389,10 @@ func TestKind(t *testing.T) {
 		{fmt.Errorf("installing acme: %w", &url.Error{Op: "Get", URL: "https://example.com", Err: errors.New("refused")}), "network"},
 		{errors.New(`unknown flag: --nope`), "usage"},
 		{errors.New(`unknown tool "sherlok"`), "validation"},
+		// Go gives an error number the methods of a network error. 0.6.0
+		// reported a file it could not open as "network".
+		{fmt.Errorf("unpacking acme.zip: %w", &fs.PathError{Op: "open", Path: "acme.zip", Err: syscall.EACCES}), "permission"},
+		{fmt.Errorf("starting acme: %w", &fs.PathError{Op: "fork/exec", Path: "acme", Err: syscall.Errno(7)}), "Error"},
 		{errors.New("something else"), "Error"},
 	} {
 		if got := Kind(c.err); got != c.want {

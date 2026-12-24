@@ -26,7 +26,10 @@ type Adapter struct {
 	// NeedsDir marks tools that deliver results as files in the working
 	// directory, which does not work through a Docker install.
 	NeedsDir bool
-	Args     func(kind, target, dir string) []string
+	// ExitsNonZero marks a tool that ends with a non-zero status even when
+	// all went well, so that only its results say whether it worked.
+	ExitsNonZero bool
+	Args         func(kind, target, dir string) []string
 	// Stdin, if set, is the text fed to the tool's standard input, for a
 	// tool that reads its targets there.
 	Stdin func(kind, target string) string
@@ -86,7 +89,9 @@ var Adapters = []*Adapter{
 		},
 	},
 	{
-		Tool: "holehe", Kinds: []string{Email}, Default: true, NeedsDir: true,
+		// holehe ends with exit("All results have been exported"), which is
+		// status 1, each time it has written its results.
+		Tool: "holehe", Kinds: []string{Email}, Default: true, NeedsDir: true, ExitsNonZero: true,
 		Args: func(_, target, _ string) []string {
 			return []string{target, "--only-used", "--no-color", "--no-clear", "-C"}
 		},
