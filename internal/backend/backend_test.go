@@ -243,6 +243,17 @@ func TestAFailedPackageManagerIsNamed(t *testing.T) {
 	}
 }
 
+func TestWingetAsksOnlyItsOwnSource(t *testing.T) {
+	env, ran := fakeEnv(t, "windows", "winget")
+	env.Yes = true
+	if _, err := (&system{env}).Install(context.Background(), &registry.Tool{Name: "nmap"}, nmap, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join((*ran)[0], " "); !strings.Contains(got, "--id Insecure.Nmap -e --source winget ") {
+		t.Errorf("ran %q; want the winget source named", got)
+	}
+}
+
 func TestUVInstallCommand(t *testing.T) {
 	env, _ := fakeEnv(t, "linux")
 	var got []string
