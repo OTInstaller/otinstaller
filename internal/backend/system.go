@@ -28,7 +28,11 @@ var managerExe = map[string]string{"apt": "apt-get"}
 func installCommand(mgr, pkg string) []string {
 	switch mgr {
 	case "winget":
-		return []string{"winget", "install", "--id", pkg, "-e", "--accept-source-agreements", "--accept-package-agreements"}
+		// Every winget id in the manifests is one of winget's own source. Without
+		// --source, winget also asks the Microsoft Store, and an error there (a
+		// proxy or antivirus that inspects TLS breaks its pinned certificate,
+		// 0x8A15005E) fails the whole command.
+		return []string{"winget", "install", "--id", pkg, "-e", "--source", "winget", "--accept-source-agreements", "--accept-package-agreements"}
 	case "scoop":
 		return []string{"scoop", "install", pkg}
 	case "choco":
@@ -129,6 +133,10 @@ func (s *system) Install(ctx context.Context, t *registry.Tool, m *registry.Meth
 	return inst, nil
 }
 
+// windowsCancelled is ERROR_CANCELLED as an HRESULT (0x800704C7): the user
+// cancelled the installer or answered No to the Windows permission prompt.
+const windowsCancelled = 0x800704C7
+
 // failed describes a package manager that failed. The user has seen what it
 // printed, so only what they may not know is added.
 func (s *system) failed(ctx context.Context, mgr, line string, err error) error {
@@ -140,6 +148,9 @@ func (s *system) failed(ctx context.Context, mgr, line string, err error) error 
 	case !errors.As(err, &exit):
 		// It did not start, or not run to its end: err says why.
 		return fmt.Errorf("%s: %w", line, err)
+	case mgr == "winget" && uint32(exit.ExitCode()) == windowsCancelled:
+		e.Reason = ReasonCancelled
+		return &advised{e, "It was cancelled, which is also what happens when the Windows prompt for permission is declined. Run the command again and choose Yes."}
 	case mgr == "choco":
 		return &advised{e, "Chocolatey can install only from a terminal opened with \"Run as administrator\"."}
 	case mgr == "apt":

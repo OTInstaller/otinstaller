@@ -2,6 +2,13 @@
 
 What changed in each release of `ot`, newest first. This file starts after 0.5.0.
 
+## Unreleased
+
+### Installing tools
+
+- On Windows, `ot` asks only winget's own source for a package. winget also asked the Microsoft Store, and on a network where that connection is inspected, the store's error (0x8A15005E) failed installs of nmap, whois and ExifTool.
+- When a winget install is cancelled, for example by answering No to the Windows permission prompt, `ot` says so and how to go on. It is no longer reported as a fault.
+
 ## 0.6.2
 
 Released on 25 December 2026.
