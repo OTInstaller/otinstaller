@@ -8,5 +8,5 @@ notes: Needs one or more X accounts of your own, added with "ot run twscrape add
 install:
   - method: uv
     package: twscrape
-    version: "0.21.1"
+    version: "0.22.0"
     bin: twscrape
