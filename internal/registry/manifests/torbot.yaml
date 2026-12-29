@@ -10,5 +10,5 @@ notes: Needs a Tor SOCKS proxy, by default on 127.0.0.1:9050.
 install:
   - method: uv
     package: torbot
-    version: "4.4.0"
+    version: "4.4.1"
     bin: torbot
